@@ -1,0 +1,8 @@
+/build/
+/profiles.json*
+/recordings/
+/logs/
+/cache/
+/validation/
+/*.pdb
+/*.ilk
