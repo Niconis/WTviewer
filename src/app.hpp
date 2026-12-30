@@ -40,6 +40,12 @@ struct App {
     bool confirmClear=false;
     Mode mode=Real;
     Flight flight;
+    S manualModel, detectedModel;
+    Ms detectedAt=-1, manualAt=-1;
+    void chooseModel();
+    void setModel(S id,Ms now);
+    void publishModel(const S& id,Ms now);
+    std::vector<S> searchModels(const W& query) const;
     Live live;
     Session session;
     Recorder recorder;

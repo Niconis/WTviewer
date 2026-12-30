@@ -92,6 +92,20 @@ bool matches(std::string_view ids,std::string_view model) {
     return false;
 }
 }
+std::vector<S> powerModels() {
+    std::vector<S> ids;
+    auto add=[&](std::string_view names) {
+        while(!names.empty()) {
+            auto end=names.find(' ');
+            ids.emplace_back(names.substr(0,end));
+            if(end==names.npos) break;
+            names.remove_prefix(end+1);
+        }
+    };
+    for(const auto& limit:limits) add(limit.ids);
+    for(const auto& booster:boosters) add(booster.ids);
+    return ids;
+}
 void WepTimer::configure(const S& model) {
     *this={};
     S id=model;

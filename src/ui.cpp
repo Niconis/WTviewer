@@ -29,7 +29,10 @@ void App::render(Canvas& c) {
     c.fill({225,18,1,31},line);
     c.dot(248,34,4,flight.state==Status::Flying?mint:flight.state==Status::Hangar?blue:orange);
     c.text({263,9,198,25},status(),14,white,0,true);
-    c.text({263,33,184,21},model(),13,gray);
+    const bool selectable=mode==Real && flight.state!=Status::Hangar;
+    c.text({263,33,selectable?120:184,21},model(),13,gray);
+    if(selectable) button(c,{385,31,65,24},manualModel.empty()?L"选机型":L"手动",
+                          [this]{chooseModel();},!manualModel.empty(),white,13);
     button(c,{459,17,78,34},L"实时",[this]{if(mode!=Real)setMode(Real);else page=Monitor;},mode==Real);
     button(c,{543,17,94,34},L"播放样例",[this]{sample(exampleId);},mode==Demo);
     button(c,{643,17,98,34},L"打开日志",[this]{selectLog();},mode==Log);

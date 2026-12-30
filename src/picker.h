@@ -1,0 +1,5 @@
+#define IDD_MODEL 201
+#define IDC_QUERY 202
+#define IDC_MATCHES 203
+#define IDC_AUTOMATIC 204
+#define IDC_CUSTOM 205

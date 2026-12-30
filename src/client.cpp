@@ -5,7 +5,7 @@ namespace wt {
 // Decode each reply once and retain only the viewer's telemetry fields.
 DWORD LocalClient::get(size_t channel,DWORD& status,S& body,const std::atomic_bool& stop) {
     if(!session) {
-        session.reset(WinHttpOpen(L"WTviewer/1.7",WINHTTP_ACCESS_TYPE_NO_PROXY,nullptr,nullptr,0));
+        session.reset(WinHttpOpen(L"WTviewer/1.8",WINHTTP_ACCESS_TYPE_NO_PROXY,nullptr,nullptr,0));
         if(!session || !WinHttpSetTimeouts(session.get(),350,500,500,600)) return GetLastError();
     }
     if(!connection) {

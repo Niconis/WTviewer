@@ -103,6 +103,11 @@ Num observe(Trend& history,Ms t,const ThermalChannel& c,double temp,Num opening,
 W percent(Num value) { return value?fixed(*value)+L"%":L"—"; }
 }
 
+std::vector<S> thermalModels() {
+    std::vector<S> ids;
+    for(const auto& plane:aircraft) if(plane.name!="dummy_plane") ids.emplace_back(plane.name);
+    return ids;
+}
 void CoolingGuide::configure(const S& model) {
     *this={};
     S key=model;

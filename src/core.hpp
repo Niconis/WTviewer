@@ -30,6 +30,8 @@ using Clock = std::chrono::steady_clock;
 inline Ms ticks(Clock::time_point p = Clock::now()) {
     return std::chrono::duration_cast<std::chrono::milliseconds>(p.time_since_epoch()).count();
 }
+std::vector<S> thermalModels();
+std::vector<S> powerModels();
 W wide(const S& s);
 W fixed(double n, int prec = 0);
 W duration(Ms t);

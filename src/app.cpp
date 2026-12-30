@@ -200,6 +200,11 @@ void App::syncSession() {
         if(page==Settings && section==PreferencesPage::Storage) openSettings(section);
         report(L"上一段飞行日志已暂存，可在飞行仪表中保存");
     }
+    if(session.hangar) {
+        manualModel.clear();
+        detectedModel.clear();
+        detectedAt=manualAt=-1;
+    }
     if(mode!=Real || session.hangar==(flight.state==Status::Hangar)) return;
     flight={}; recent.clear(); editingLimits.clear(); enginePage=0;
     flight.state=session.hangar?Status::Hangar:Status::Waiting;
@@ -213,19 +218,46 @@ void App::savePrevious() {
         report(L"已保存到 logs / "+file.filename().wstring(),6000);
     } catch(...) {report(L"保存失败，暂存日志已保留，请检查 logs 目录权限",10000);}
 }
+// Feed the effective ID to both recorders and the live flight. Keep link
+// diagnostics independent of this local event, even when /indicators is down.
+void App::publishModel(const S& id,Ms now) {
+    Event type;
+    type.indicators=true; type.t=now; type.health=Health::online; type.model=id;
+    if(prefs.white.count(id)) type.calibrated=prefs.white.at(id);
+    session.feed(type);
+    if(mode==Real && !session.hangar) accept(type);
+    manualAt=now;
+}
+void App::setModel(S id,Ms now) {
+    if(mode!=Real || session.hangar) return;
+    if(id.empty() && manualModel.empty()) return;
+    expireLive(now);
+    manualModel=std::move(id);
+    if(!manualModel.empty()) publishModel(manualModel,now);
+    else publishModel(detectedAt>=0 && now-detectedAt<staleMs?detectedModel:S{},now);
+    hudDirty=true;
+}
 void App::process(const Event& raw) {
+    // Check arrival times before publishing a local ID so gaps stay in order.
+    if(mode==Real && !raw.mapInfo) expireLive(raw.t);
+    if(raw.indicators && receivedData(raw.health)) {
+        detectedAt=raw.t;
+        detectedModel=raw.ok()?raw.model:S{};
+    }
+    // Refresh from the independent state stream when indicators never arrive.
+    if(!manualModel.empty() && !raw.indicators && !raw.mapInfo && raw.ok() &&
+       (raw.t-manualAt>=staleMs/2 || (mode==Real && flight.model!=manualModel)))
+        publishModel(manualModel,raw.t);
+    const bool overridden=raw.indicators && !manualModel.empty();
     Event calibrated;
     if(raw.indicators && prefs.white.count(raw.model)) {
         calibrated=raw;
         calibrated.calibrated=prefs.white.at(raw.model);
     }
     const Event& e=calibrated.indicators?calibrated:raw;
-    session.feed(e);
+    if(!overridden) session.feed(e);
     syncSession();
     if(mode!=Real || e.mapInfo) return;
-    // A blocked UI may collect several messages in one batch. Check their
-    // arrival times so a true outage is still captured before recovery.
-    expireLive(e.t);
     auto& d=links[e.indicators];
     d.request=e.request; d.count++; d.health=e.health;
     if(e.fallback) ++d.fallbacks;
@@ -244,11 +276,11 @@ void App::process(const Event& raw) {
         if(!e.indicators) pendingSample=e.t;
         return;
     }
-    accept(e);
+    if(!overridden) accept(e);
 }
 bool App::expireLive(Ms now) {
     auto state=flight.timeout(now,false);
-    auto type=flight.timeout(now,true);
+    auto type=manualModel.empty()?flight.timeout(now,true):std::nullopt;
     if(type && state && type->t<state->t) std::swap(state,type);
     auto expire=[&](const Event& e) {
         auto& d=links[e.indicators];

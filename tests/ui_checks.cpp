@@ -15,6 +15,50 @@ static void savePreview(Buffer& buffer,const fs::path& path) {
                         PixelFormat32bppPARGB,static_cast<BYTE*>(buffer.pixels));
     if(bmp.Save(path.c_str(),&png)!=Gdiplus::Ok) throw std::runtime_error("PNG export failed");
 }
+static void checkManualModel() {
+    App a; a.autoTest=true;
+    TEST(a.searchModels(L"Me 262_C-2B")==std::vector<S>{"me-262c-2b"});
+    TEST(a.searchModels(L"p-51h-5_na").at(0)=="p-51h-5_na");
+    TEST(a.searchModels(L"109G6").at(0)=="bf-109g-6");
+    TEST(a.searchModels(L"unlisted").empty());
+    a.prefs.models["unlisted_test"]={};
+    TEST(a.searchModels(L"Unlisted").at(0)=="unlisted_test");
+    auto file=fs::temp_directory_path()/("wt-manual-"+stamp()+".jsonl");
+    a.recorder.start(file,0,Layout{});
+    a.setModel("p-51h-5_na",0);
+    auto state=[&](Ms t) {
+        a.process(decode(t,false,{{"valid",true},{"IAS, km/h",450},{"throttle 1, %",110}}));
+    };
+    state(10);
+    a.process(decode(20,true,{{"valid",false}}));
+    a.process(decode(50,true,{{"valid",true}}));
+    TEST(a.flight.model==a.manualModel && a.flight.v[Wep]);
+    for(int t=100;t<=3000;t+=100) state(t);
+    TEST(a.links[1].count==2 && a.flight.model=="p-51h-5_na");
+    a.process(decode(3010,true,{{"valid",true},{"type","bf-109g-6"}}));
+    TEST(a.flight.model=="p-51h-5_na");
+    a.setModel("",3020);
+    TEST(a.flight.model=="bf-109g-6");
+    state(3030);
+    a.recorder.stop(3040);
+    Timeline tape; tape.read(file); fs::remove(file);
+    Flight replay; size_t cursor=0;
+    tape.seek(replay,cursor,2950); TEST(replay.model=="p-51h-5_na");
+    tape.advance(replay,cursor,3030); TEST(replay.model=="bf-109g-6");
+    a.setModel("custom_jet",3100);
+    a.setModel("",4200);
+    TEST(a.flight.model.empty());
+    a.setModel("custom_jet",4300);
+    a.sample(0);
+    auto before=a.flight.model;
+    state(4900);
+    TEST(a.flight.model==before);
+    a.process(mapStatus(5000,{{"valid",false}}));
+    a.process(mapStatus(5500,{{"valid",false}}));
+    TEST(a.session.hangar && a.manualModel.empty());
+    a.setMode(Real);
+    TEST(a.flight.state==Status::Hangar && a.flight.model.empty());
+}
 static void checkConnection() {
     App a; a.autoTest=true;
     auto file=fs::temp_directory_path()/("wt-retry-"+stamp()+".jsonl");
@@ -300,6 +344,7 @@ int main(int argc,char** argv) {
     if(Gdiplus::GdiplusStartup(&token,&input,nullptr)!=Gdiplus::Ok) return 1;
     int result=0;
     try {
+        checkManualModel();
         checkConnection();
         check(argc>1?fs::path(argv[1]):fs::path{});
         std::cout<<tests<<" UI checks passed\n";
