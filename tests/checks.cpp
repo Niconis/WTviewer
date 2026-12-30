@@ -1,4 +1,5 @@
-#include "core.hpp"
+#include "codec.hpp"
+#include "timeline.hpp"
 #include "live.hpp"
 #include "session.hpp"
 #include <iostream>
@@ -688,6 +689,39 @@ static void verifyCooling(const fs::path& path,const fs::path& dir) {
     TEST(main>0 && eff>0);
     std::cout<<live.previousModel<<" frames="<<frames<<" eff="<<eff<<" main="<<main<<" oil="<<oil<<"\n";
 }
+static void checkReplayStorage() {
+    Event e;
+    e.health=Health::online;
+    e.values[IAS]=-0.;
+    e.values[Alt]=-1.;
+    e.values[Climb]=252.;
+    e.values[Load]=253.;
+    e.values[Wep]=std::nextafter(1.,2.);
+    e.values[Flaps]=0.;
+    e.tanks={-1.,0.,252.,253.,0.125};
+    for(int id=1;id<=128;++id) {
+        auto& m=e.engines[id];
+        m[Rpm]=id*100.;
+        m[Hp]=id+0.123456789;
+        m[Oil]=0.;
+    }
+    Timeline tape;
+    for(int i=63;i>=0;--i) {
+        e.t=i*100;
+        e.values[Fuel]=i+.25;
+        tape.add(e);
+    }
+    tape.prepare();
+    for(size_t i=0;i<tape.events.size();++i) {
+        auto a=tape.event(i);
+        e.values[Fuel]=double(i)+.25;
+        TEST(a.t==Ms(i)*100 && a.values==e.values && std::signbit(*a.values[IAS]));
+        TEST(a.engines==e.engines);
+        TEST(a.tanks.mainCapacity==-1 && a.tanks.capacity==0 && a.tanks.mass==252 &&
+             a.tanks.second==253 && a.tanks.third==.125);
+    }
+}
+
 int main(int argc,char** argv) try {
     fs::path temp=fs::temp_directory_path()/("wt-check-"+stamp());
     fs::create_directories(temp);
@@ -708,6 +742,7 @@ int main(int argc,char** argv) try {
         fs::create_directories(argv[2]);
         for(int i=0;i<5;i++) writeSample(fs::path(argv[2])/("demo"+std::to_string(i)+".jsonl"),example(i));
     } else {
+        checkReplayStorage();
         checkWiki();
         checkPropulsion(temp);
         checkPowerAndWep(temp);

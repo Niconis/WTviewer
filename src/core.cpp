@@ -1,6 +1,4 @@
 #include "core.hpp"
-#include <charconv>
-#include <string_view>
 
 namespace wt {
 W wide(const S& s) {
@@ -27,121 +25,6 @@ S stamp() {
     char buf[64];
     sprintf_s(buf,"%04u%02u%02u_%02u%02u%02u_%03u",t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond,t.wMilliseconds);
     return buf;
-}
-HudSize measureHud(const Layout& l,RECT a,int fields,int engines) {
-    const int aw=a.right-a.left,ah=a.bottom-a.top;
-    const int size=l.font,rowHeight=size+9;
-    HudSize m;
-    if(aw<32 || ah<32) return m;
-    m.caption=std::max(10,size*2/3);
-    m.labelWidth=6*(m.caption+1);
-    m.unitWidth=4*m.caption;
-    m.colWidth=std::max(int(size*6.1),8*m.caption+8);
-    const bool automatic=l.x<0;
-    m.scale=std::clamp(ah/1080.f,.82f,1.65f);
-    // Leave the upper 30%, lower 32% and the centre of the game view free by default.
-    const int maxWidth=automatic?int(aw*.38):aw-2;
-    const int maxHeight=automatic?int(ah*.38):ah-2;
-    if(l.horizontal) m.cols=std::max(1,std::min(fields,int((maxWidth/m.scale-12)/m.colWidth)));
-    const int vertical=m.labelWidth+size*5+m.unitWidth+32;
-    const int engineWidth=23*m.caption+(l.has(EnginePower)?0:7*m.caption);
-    m.width=std::max({int(size*11.4),l.horizontal?m.colWidth*m.cols+12:vertical,engines?engineWidth:0});
-    m.height=size+21+(l.horizontal?(fields+m.cols-1)/m.cols*(size*2+15):fields*rowHeight)
-        +engines*rowHeight;
-    m.scale=std::min({m.scale,maxWidth/float(m.width),maxHeight/float(m.height)});
-    const int pw=std::min(maxWidth,int(std::ceil(m.width*m.scale)));
-    const int ph=std::min(maxHeight,int(std::ceil(m.height*m.scale)));
-    const int x=a.left+(automatic?int(.016*aw):int((aw-pw)*l.x));
-    const int y=a.top+(automatic?int(.49*ah)-ph/2:int((ah-ph)*l.y));
-    m.rect={x,y,x+pw,y+ph};
-    return m;
-}
-static Num number(const Json& j) {
-    if(j.is_number()) {
-        double n=j.get<double>();
-        if(std::isfinite(n) && std::abs(n)<1.e8) return n;
-    }
-    return {};
-}
-Event decode(Ms t, bool indicators,const Json& d) {
-    Event a;
-    a.t=t; a.indicators=indicators;
-    auto valid=d.find("valid");
-    if(valid==d.end() || !valid->is_boolean()) { a.health=Health::malformed; return a; }
-    a.health=*valid==true?Health::online:Health::inactive;
-    if(!a.ok()) return a;
-    if(indicators) {
-        auto id=d.find("type");
-        if(id!=d.end() && id->is_string()) {
-            auto& name=id->get_ref<const S&>();
-            if(name.size()<=128 && name.find_first_of("\r\n\t")==S::npos && name.find('\0')==S::npos)
-                a.model=name;
-        }
-        if(auto it=d.find("wep_seed");it!=d.end() && it->is_array() && it->size()==4) {
-            WepSeed seed{};
-            for(size_t i=0;i<seed.size();++i) seed[i]=number(it->at(i)).value_or(-1);
-            if(*std::min_element(seed.begin(),seed.end())>=0) a.seed=seed;
-        }
-        if(auto it=d.find("white_limits_c");it!=d.end() && it->is_array() && it->size()==2) {
-            auto main=number(it->at(0)),oil=number(it->at(1));
-            if(main && oil && validLimits({int(*main),int(*oil)})) a.calibrated={int(*main),int(*oil)};
-        }
-        return a;
-    }
-    for(int i=0;i<Energy;i++) {
-        auto it=d.find(spec[i].key);
-        if(it!=d.end()) a.values[i]=number(*it);
-    }
-    if(auto it=d.find(spec[Wep].key);it!=d.end()) a.values[Wep]=number(*it);
-    if(auto it=d.find(spec[Flaps].key);it!=d.end()) {
-        auto n=number(*it);
-        if(n && *n>=0 && *n<=100) a.values[Flaps]=n;
-    }
-    for(const auto& [key,val]:d.items()) {
-        const auto comma=key.find(',');
-        const auto pos=key.rfind(' ',comma);
-        if(pos==S::npos) continue;
-        const std::string_view view=key;
-        const auto head=view.substr(0,pos);
-        const auto suffix=comma==S::npos?std::string_view{}:view.substr(comma);
-        int kind=-1;
-        if(head=="throttle" && suffix==", %") kind=Throttle;
-        if(head=="RPM" && suffix.empty()) kind=Rpm;
-        if(head=="power" && suffix==", hp") kind=Hp;
-        if(head=="oil temp" && suffix==", C") kind=Oil;
-        if(head=="water temp" && suffix==", C") kind=Water;
-        if(head=="efficiency" && suffix==", %") kind=Efficiency;
-        if(head=="radiator" && suffix==", %") kind=Radiator;
-        if((head=="oil radiator" || head=="oil_radiator") && suffix==", %") kind=OilRadiator;
-        if(head=="manifold pressure" && suffix==", atm") kind=Manifold;
-        if(head=="thrust" && suffix==", kgs") kind=Thrust;
-        if(head=="magneto" && suffix.empty()) kind=Magneto;
-        if(kind<0) continue;
-        int id=0;
-        const auto end=key.data()+std::min(comma,key.size());
-        auto r=std::from_chars(key.data()+pos+1,end,id);
-        auto n=number(val);
-        if(kind>=Efficiency && kind<=OilRadiator && n && (*n<0 || *n>100)) continue;
-        if(n && r.ec==std::errc{} && r.ptr==end && id>0 && id<=128) a.engines[id][kind]=n;
-    }
-    // Jets can report a placeholder zero for a propeller they do not have.
-    for(auto& entry:a.engines) {
-        auto& motor=entry.second;
-        if(motor[Thrust] && jetMotor(motor) && motor[Efficiency]==0) motor[Efficiency].reset();
-    }
-    // Some hangar aircraft publish valid telemetry with an empty preview
-    // tank. Don't confuse an engine-off aircraft on an active map with it.
-    auto kg=[&](const char* key) {
-        auto it=d.find(key);
-        return it==d.end()?-1.:number(*it).value_or(-1.);
-    };
-    a.tanks={kg("Mfuel0, kg"),kg("Mfuel0 1, kg"),kg("Mfuel 1, kg"),kg("Mfuel 2, kg"),kg("Mfuel 3, kg")};
-    a.parkedPreview=a.tanks.mainCapacity>0 && a.values[Fuel]==0 &&
-        a.values[IAS]==0 && a.values[TAS]==0 && !a.engines.empty() &&
-        std::all_of(a.engines.begin(),a.engines.end(),[](const auto& entry) {
-            auto& m=entry.second; return m[Rpm]==0 && m[Throttle]==0 && m[Hp].value_or(0)==0;
-        });
-    return a;
 }
 void Estimates::apply(Ms t,Values& v) {
     auto slope=[t](auto& q,Ms window,double now)->Num {
@@ -339,36 +222,5 @@ W Flight::value(int i,bool imperial,int engine) const {
     if(i==Range || i==Wep || i==Boost) return duration(Ms(std::round(*v[i]))*1000);
     auto n=*v[i]*(imperial?spec[i].factor:1.);
     return fixed(n,n==0?0:spec[i].decimals);
-}
-Timeline example(int id) {
-    Timeline s;
-    for(int i=0;i<=600;i++) {
-        const double t=i*.1;
-        if(i%150==0) {
-            Event a; a.indicators=true; a.health=Health::online; a.t=i*100;
-            a.model=id==0?"p-51h-5_na":id==4 && i/150==1?"sample-twin":id==4 && i/150==2?"":"sample-01";
-            s.add(a);
-        }
-        Event a; a.t=i*100; a.health=Health::online;
-        a.values={398+60*sin(t*.16),1250+110*sin(t*.2),22*cos(t*.2),1.2+.6*sin(t*.8),
-                  120-t*.5,441+55*sin(t*.16),.38+.08*sin(t*.16),2.8+sin(t*.42)};
-        a.engines[1]={94,2550,82,91,1325.5};
-        if(id==0 && ((i>=50 && i<200) || (i>=300 && i<500))) a.engines[1]={110,3000,86,97,2186.4};
-        if(id==4 && i>=150 && i<300) a.engines[2]={92,2490,75,std::nullopt,1288.2};
-        if(id==0 || id==4) {
-            a.values[Flaps]=i<40?25.:0.;
-            for(auto& [n,m]:a.engines) {
-                m[Efficiency]=82.+3*sin(t*.16)-2*(n-1);
-                m[Radiator]=*m[Throttle]>100?55:20;
-                m[Manifold]=*m[Throttle]>100?3.:1.8;
-            }
-        }
-        if(id==1) a.health=Health::inactive;
-        if(id==2) { a.values[Fuel].reset(); a.values[Climb]=i<60?Num{0}:Num{}; }
-        if(id==3 && i>=50 && i<100) a.health=Health::unavailable;
-        s.add(a);
-    }
-    s.prepare();
-    return s;
 }
 }

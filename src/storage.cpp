@@ -1,3 +1,4 @@
+#include "codec.hpp"
 #include "session.hpp"
 
 namespace wt {

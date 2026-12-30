@@ -1,16 +1,15 @@
 #pragma once
 #include <windows.h>
 #include <array>
+#include <string>
+#include <stdexcept>
 #include <atomic>
 #include <limits>
 #include <chrono>
-#include <nlohmann/json.hpp>
 #include <optional>
 #include <map>
 #include <deque>
 #include <filesystem>
-#include <fstream>
-#include <functional>
 #include <vector>
 #include <cmath>
 #include <algorithm>
@@ -18,7 +17,6 @@
 #include <utility>
 
 namespace wt {
-using Json=nlohmann::json;
 enum class Health { waiting, online, inactive, unavailable, malformed };
 inline bool receivedData(Health health) { return health==Health::online || health==Health::inactive; }
 namespace fs = std::filesystem;
@@ -42,6 +40,7 @@ enum Field { IAS, Alt, Climb, Load, Fuel, TAS, Mach, AoA, Energy, Rate, Range, W
              PropEfficiency, Cooling, Flaps, OilCooling, Boost, ThrustWeight, Count };
 inline constexpr int displayFields[]={Load,Fuel,Mach,AoA,Energy,Rate,Range,Wep,Boost,EngineRpm,EnginePower,PropEfficiency,Cooling,Flaps,ThrustWeight};
 enum Motor { Throttle, Rpm, Oil, Water, Hp, Efficiency, Radiator, OilRadiator, Manifold, Magneto, Thrust, MotorCount };
+S engineKey(int id,int motor);
 inline constexpr Motor motorFor(int field) {
     return field==EngineRpm?Rpm:field==EnginePower?Hp:field==PropEfficiency?Efficiency:MotorCount;
 }
@@ -118,34 +117,6 @@ struct Event {
     bool fallback=false, mapInfo=false, parkedPreview=false;
     bool ok() const { return health == Health::online; }
 };
-Event decode(Ms t, bool indicators, const Json& data);
-struct Layout {
-    std::vector<int> order{Load,Fuel,Energy,Rate,Range,Wep,Boost,EngineRpm,EnginePower,PropEfficiency,Cooling,Flaps,ThrustWeight};
-    bool horizontal=false, imperial=false, engines=false;
-    int font=18, alpha=78, color=0;
-    double x=-1, y=-1;
-    bool has(int i) const { return std::find(order.begin(),order.end(),i)!=order.end(); }
-    void full() { order.assign(std::begin(displayFields),std::end(displayFields)); engines=true; }
-};
-struct Profiles {
-    bool visible=true;
-    Layout common;
-    std::map<S,Layout> models;
-    std::map<S,WhiteLimits> white;
-    bool bound(const S& id) const { return !id.empty() && models.count(id); }
-    Layout& get(const S& id) { return bound(id) ? models.at(id) : common; }
-    void load(const fs::path& path);
-    void save(const fs::path& path) const;
-};
-struct HudSize {
-    int cols=1, width=0, height=0;
-    int caption=0, colWidth=0, labelWidth=0, unitWidth=0;
-    float scale=1;
-    RECT rect{};
-};
-HudSize measureHud(const Layout& l,RECT anchor,int fields,int engines);
-void saveLayout(const fs::path& path, const Layout& l);
-Layout loadLayout(const fs::path& path);
 struct Estimates {
     std::deque<std::pair<Ms,double>> e,drops;
     Ms fuelStart=-1,lastFuelTime=-1;
@@ -191,7 +162,8 @@ struct CoolingGuide {
     };
     const ThermalModel* profile=nullptr;
     WhiteLimits calibrated{};
-    std::map<std::pair<int,int>,std::deque<Sample>> trends;
+    using Trend=std::vector<Sample>;
+    std::map<std::pair<int,int>,Trend> trends;
     bool insufficient=false;
     void configure(const S& model);
     void update(Ms t,Values& v,const Engines& engines);
@@ -225,63 +197,4 @@ struct Flight {
     W value(int i, bool imperial,int engine=0) const;
 };
 inline W unit(int i,bool imperial) { return imperial ? spec[i].us : spec[i].unit; }
-// All incoming numbers are finite. A NaN in packed storage denotes a
-// missing channel, so zeros and full double precision survive a seek.
-inline double packed(Num n) {return n.value_or(std::numeric_limits<double>::quiet_NaN());}
-inline Num unpacked(double n) {return std::isfinite(n)?Num{n}:Num{};}
-struct PlotReadings {
-    double data[Fuel+2];
-    PlotReadings(const Values& v) {
-        for(int i=0;i<=Fuel;i++) data[i]=packed(v[i]);
-        data[Fuel+1]=packed(v[Range]);
-    }
-    Num operator[](int i) const {
-        if(i==Range) return unpacked(data[Fuel+1]);
-        return i>=0 && i<=Fuel?unpacked(data[i]):Num{};
-    }
-};
-struct Point {
-    Ms t{};
-    PlotReadings v;
-    bool valid=false;
-    bool cut=false;
-};
-struct Timeline {
-    // Store the timestamp index separately. Indicators only need a reference
-    // to the aircraft, not a blank array of readings and an empty engine map.
-    struct Index { Ms t; unsigned payload; Health health; bool indicators; };
-    struct Identity { S model; WhiteLimits calibrated; std::optional<WepSeed> seed; };
-    struct State { Tanks tanks; double raw[Energy],wep,flaps; unsigned begin,end; };
-    struct Engine {double readings[MotorCount]; int id;};
-    std::vector<Index> events;
-    std::vector<Identity> types;
-    std::vector<State> states;
-    std::vector<Engine> motors;
-    void add(const Event& e);
-    Event event(size_t i) const;
-    std::vector<Point> points;
-    // A cumulative timer can depend on the entire flight before a seek.
-    static constexpr size_t checkpointStep=1024;
-    std::vector<Flight> checkpoints;
-    Ms end=0;
-    int bad=0;
-    bool truncated=false;
-    void prepare(const std::atomic_bool* cancel=nullptr);
-    void read(const fs::path& file,const std::atomic_bool* cancel=nullptr);
-    void seek(Flight& f,size_t& cursor,Ms time) const;
-    void advance(Flight& f,size_t& cursor,Ms time,const std::function<void(const Event&)>& step={}) const;
-    void csv(const fs::path& file,Ms start,Ms stop,const Layout& layout) const;
-};
-Timeline example(int id);
-Json row(const Event& e,const Layout& l,Ms base);
-class Recorder {
-    std::ofstream out;
-    Ms base{};
-    Layout selection;
-public:
-    bool on() const { return out.is_open(); }
-    void start(const fs::path& path,Ms now,const Layout& l);
-    void add(const Event& e);
-    void stop(Ms now);
-};
 }

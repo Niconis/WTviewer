@@ -38,15 +38,6 @@ void Live::enable(bool active) {
     { std::lock_guard lock(mutex); enabled=active; epoch++; pending.clear(); schedules={}; }
     wake.notify_all();
 }
-Event mapStatus(Ms t,const Json& data) {
-    Event a; a.t=t; a.mapInfo=true; a.health=Health::malformed;
-    if(data.is_object()) {
-        auto valid=data.find("valid");
-        if(valid!=data.end() && valid->is_boolean()) a.health=*valid==true?Health::online:Health::inactive;
-        else if(valid==data.end() && data.contains("map_min") && data.contains("map_max")) a.health=Health::online;
-    }
-    return a;
-}
 void Live::worker(size_t channel) {
     LocalClient client;
     std::unique_lock lock(mutex);

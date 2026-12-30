@@ -1,11 +1,13 @@
+#include "codec.hpp"
 #include "live.hpp"
+#include "version.h"
 
 namespace wt {
 // Each worker owns its connection and contacts only the game's local port.
 // Decode each reply once and retain only the viewer's telemetry fields.
 DWORD LocalClient::get(size_t channel,DWORD& status,S& body,const std::atomic_bool& stop) {
     if(!session) {
-        session.reset(WinHttpOpen(L"WTviewer/1.8.2",WINHTTP_ACCESS_TYPE_NO_PROXY,nullptr,nullptr,0));
+        session.reset(WinHttpOpen(L"WTviewer/" WT_VERSION,WINHTTP_ACCESS_TYPE_NO_PROXY,nullptr,nullptr,0));
         if(!session || !WinHttpSetTimeouts(session.get(),350,500,500,600)) return GetLastError();
     }
     if(!connection) {

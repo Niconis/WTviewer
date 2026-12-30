@@ -1,5 +1,6 @@
 #pragma once
 #include "draw.hpp"
+#include "timeline.hpp"
 #include "live.hpp"
 #include "session.hpp"
 #include <future>

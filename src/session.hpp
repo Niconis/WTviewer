@@ -1,5 +1,5 @@
 #pragma once
-#include "core.hpp"
+#include "recording.hpp"
 
 namespace wt {
 struct LogList {

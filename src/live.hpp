@@ -2,6 +2,7 @@
 #include "core.hpp"
 #include <winhttp.h>
 #include <thread>
+#include <memory>
 #include <mutex>
 #include <condition_variable>
 namespace wt {
@@ -48,5 +49,4 @@ public:
     void enable(bool active);
     std::vector<Event> take();
 };
-Event mapStatus(Ms t,const Json& data);
 }

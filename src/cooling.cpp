@@ -17,7 +17,7 @@ constexpr int mainControl=1,oilControl=2,commonControl=4;
 constexpr ThermalModel aircraft[]={
 #include "thermal_data.inc"
 };
-using Trend=std::deque<CoolingGuide::Sample>;
+using Trend=CoolingGuide::Trend;
 double proportion(double p) { return std::clamp(p,0.,1.); }
 double blend(double a,double b,double weight) { return a+(b-a)*proportion(weight); }
 
@@ -61,7 +61,11 @@ Num observe(Trend& history,Ms t,const ThermalChannel& c,double temp,Num opening,
     if(!history.empty() && (t<history.back().t || t-history.back().t>=staleMs ||
        std::abs(history.back().heat-heat)>std::abs(heat)*.12 ||
        std::abs(history.back().temperature-temp)>5)) history.clear();
-    while(history.size()>1 && history[1].t<=t-10000) history.pop_front();
+    // At most 52 samples at 200 ms intervals, including one boundary sample.
+    // Keep them contiguous for the regression and for replay checkpoint copies.
+    size_t expired=0;
+    while(expired+1<history.size() && history[expired+1].t<=t-10000) ++expired;
+    if(expired) history.erase(history.begin(),history.begin()+expired);
     if(history.empty() || t-history.back().t>=200)
         history.push_back({t,temp,opening,heat,opening?conduction(c,*opening):0.});
     const double span=(t-history.front().t)/1000.;

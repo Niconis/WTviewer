@@ -1,3 +1,4 @@
+#include "codec.hpp"
 #include "app.hpp"
 #include <iostream>
 
