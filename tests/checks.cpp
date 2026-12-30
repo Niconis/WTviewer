@@ -31,7 +31,7 @@ static Event throttle(Ms t,int pct,int rpm=3000,int fuel=120) {
 // Feed measured equilibria through the same live path for every slider step.
 static void checkOpenings(const S& model) {
     CoolingGuide g; g.configure(model);
-    TEST(g.profile && !g.settings().empty() && !g.seaLevel().empty());
+    TEST(g.profile);
     auto limits=g.limits();
     if(!limits[0]) return;
     TEST(validLimits(limits));
@@ -207,9 +207,6 @@ static void checkCooling(const fs::path& temp) {
     f.push(plane(1));
     TEST(f.cooling.linked() && f.v[Cooling] && !f.v[OilCooling]);
     TEST(f.cooling.target(false).find(L"主 113°C   油 93°C")!=W::npos);
-    TEST(f.cooling.settings().find(L"桨距  100%")!=W::npos && f.cooling.settings().find(L"联动")!=W::npos);
-    TEST(f.cooling.speedReference(false).find(L"678 km/h")!=W::npos);
-    TEST(f.cooling.seaLevel().find(L"联动")!=W::npos);
     for(auto id:{"p-51h-5_na","bf-109g-2","j2m2"}) checkOpenings(id);
     auto stable=[&](double rate,int opening,Motor sensor=Water) {
         Flight g; g.push(plane(0));
@@ -248,7 +245,6 @@ static void checkCooling(const fs::path& temp) {
     TEST(f.v[Cooling]==70 && f.cooling.trends.size()==2);
     f.push(plane(13000,"bf-109g-2"));
     TEST(!f.cooling.linked() && f.cooling.trends.empty() && !f.v[Cooling]);
-    TEST(f.cooling.settings().find(L"自动")!=W::npos);
     raw["oil radiator 1, %"]=22; raw["oil temp 1, C"]=87;
     raw["water temp 1, C"]=97;raw["radiator 1, %"]=15;
     for(int i=0;i<=100;i++) f.push(decode(13000+i*100,false,raw));
@@ -262,12 +258,10 @@ static void checkCooling(const fs::path& temp) {
     TEST(f.value(PropEfficiency,false)==L"—" && !f.v[Flaps]);
     f.push(decode(23300,false,{{"valid",false}}));
     TEST(!f.v[Cooling] && f.cooling.trends.empty());
-    f.push(plane(23400,"p-47d-28"));
-    TEST(f.cooling.settings().find(L"75%")!=W::npos);
     f.push(plane(23500,"p51h")); f.push(decode(23600,false,raw));
     TEST(f.cooling.linked() && !f.v[Cooling]);
     f.push(plane(23700,"p51h-unknown"));
-    TEST(!f.cooling.profile && f.cooling.seaLevel().empty());
+    TEST(!f.cooling.profile);
     Layout l; l.order={PropEfficiency,Cooling,Flaps};
     auto calibrated=plane(0); calibrated.calibrated={108,90};
     auto event=decode(0,true,row(calibrated,l,0).at("data"));
@@ -416,6 +410,27 @@ static void checkJetTimers(const fs::path& temp) {
     f.push(plane(15000,"me-262c-2b_other"));
     f.push(state); TEST(!f.v[Wep]);
 }
+static void checkWiki() {
+    const auto* jet=wikiPerformance("meteor_fmk8_reaper");
+    TEST(jet && jet->speedKmh==962 && jet->speedAltitudeM==100 && jet->ceilingM==12500);
+    TEST(jet->turnSeconds==23 && jet->negativeG==-5 && jet->positiveG==11);
+    auto metric=jet->readings(false),us=jet->readings(true);
+    TEST(metric[0]==L"962 km/h" && metric[1]==L"100 m" && metric[2]==L"12500 m");
+    TEST(us[0]==L"519 kt" && us[1]==L"328 ft" && us[2]==L"41010 ft");
+    TEST(us[3]==L"23 s" && us[4]==L"≈ -5 / +11");
+    const auto* prop=wikiPerformance("P51H");
+    TEST(prop && prop==wikiPerformance("p-51h-5_na") && prop->speedKmh==776 && prop->speedAltitudeM==7000);
+    const auto* modern=wikiPerformance("f_16c_block_50");
+    TEST(modern && modern->readings(false)[3]==L"19.5 s");
+    const auto* heli=wikiPerformance("ab_205a_1");
+    TEST(heli && heli->readings(false)[1]==L"0 m" && heli->readings(false)[3]==L"—" && heli->readings(false)[4]==L"—");
+    const auto* scout=wikiPerformance("o3u_1");
+    TEST(scout && scout->readings(false)[4]==L"—");
+    const auto* single=wikiPerformance("a2d");
+    TEST(single && single->speedKmh==796);
+    TEST(!wikiPerformance("") && !wikiPerformance("meteor_fmk8_reaper_unknown"));
+}
+
 static void checkPropulsion(const fs::path& temp) {
     auto twin=decode(10,false,{{"valid",true},{"thrust 1, kgs",1000},{"power 1, hp",0},
         {"thrust 2, kgs",5000},{"efficiency 1, %",0},{"TAS, km/h",360},{"Mfuel, kg",480}});
@@ -693,6 +708,7 @@ int main(int argc,char** argv) try {
         fs::create_directories(argv[2]);
         for(int i=0;i<5;i++) writeSample(fs::path(argv[2])/("demo"+std::to_string(i)+".jsonl"),example(i));
     } else {
+        checkWiki();
         checkPropulsion(temp);
         checkPowerAndWep(temp);
         checkJetTimers(temp);

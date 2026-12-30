@@ -8,7 +8,7 @@ struct ThermalChannel {
 };
 struct ThermalModel {
     std::string_view name;
-    int controls, pitch, testedSpeed, nominalSpeed;
+    int controls;
     double effectiveSpeed, idlePressure, normalPressure, peakPressure;
     ThermalChannel main, oil;
 };
@@ -100,7 +100,6 @@ Num observe(Trend& history,Ms t,const ThermalChannel& c,double temp,Num opening,
     }
     return required(c,heat,air,insufficient);
 }
-W percent(Num value) { return value?fixed(*value)+L"%":L"—"; }
 }
 
 std::vector<S> thermalModels() {
@@ -178,37 +177,5 @@ W CoolingGuide::target(bool imperial) const {
     };
     W u=imperial?L"°F":L"°C";
     return W(validLimits(calibrated)?L"已校准  ":L"白温  ")+L"主 "+degrees(targets[0])+u+L"   油 "+degrees(targets[1])+u;
-}
-W CoolingGuide::speedReference(bool imperial) const {
-    if(!profile) return {};
-    if(!profile->testedSpeed) return L"短时参考 · 未实测";
-    return L"短时测速  "+fixed(profile->testedSpeed*(imperial?spec[TAS].factor:1.))+L" "+unit(TAS,imperial);
-}
-W CoolingGuide::settings() const {
-    if(!profile) return L"暂无该机型的桨距和散热器资料";
-    const auto& m=*profile;
-    W pitch=m.pitch>0?percent(m.pitch):m.pitch==-1?L"自动":m.pitch==-2?L"不可调":L"—";
-    W main=m.controls&mainControl?L"0%":L"不可调";
-    W oil=linked()?L"联动":(m.controls&oilControl)?L"0%":L"不可调";
-    return L"桨距  "+pitch+L"       散热器  "+main+L"       滑油散热器  "+oil;
-}
-W CoolingGuide::seaLevel() const {
-    if(!profile) return {};
-    auto m=*profile;
-    const auto targetC=limits();
-    m.main.target=targetC[0]; m.oil.target=targetC[1];
-    if(!m.controls) return L"该机型无手动散热器";
-    double speed=m.testedSpeed?m.testedSpeed:m.nominalSpeed;
-    double flow=airflow(m,speed);
-    bool limit=false;
-    auto main=(m.controls&mainControl)?required(m.main,m.main.peak/flow,15,limit):Num{};
-    auto oil=(linked() || (m.controls&oilControl))?required(m.oil,m.oil.peak/flow,15,limit):Num{};
-    if(linked()) {
-        if(main && oil) takeMax(main,oil);
-        else main.reset();
-    }
-    if(!main && (!oil || linked())) return L"白温开度暂无估算";
-    W values=linked()?L"联动  "+percent(main):L"主  "+percent(main)+L"    油  "+percent(oil);
-    return L"海平面白温估算    "+values+(limit?L"    满开仍可能过热":L"");
 }
 }

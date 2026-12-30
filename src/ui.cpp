@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include <shellapi.h>
 
 namespace wt {
 namespace {
@@ -117,12 +118,26 @@ void App::overview(Canvas& c) {
     c.text({185,267,138,26},L"襟翼   "+flight.value(Flaps,false)+(flight.v[Flaps]?L"%":L""),13,mint,1);
     c.text({324,267,199,26},W(L"最近 60 秒   /   ")+unit(IAS,l.imperial),13,gray,2);
     graph(c,{46,297,475,37},false);
-    const auto& guide=flight.cooling;
     c.fill({25,375,518,98},panel,10);
-    c.text({43,380,175,28},L"海平面极速",16,white,0,true);
-    c.text({225,380,298,28},guide.speedReference(l.imperial),13,orange,2,true);
-    c.text({43,408,485,28},flight.model.empty()?L"等待读取机型":guide.settings(),15,mint,0,true);
-    c.text({43,438,485,25},guide.seaLevel(),13,gray);
+    c.text({43,380,120,27},L"机型性能",16,white,0,true);
+    if(const auto* stats=wikiPerformance(flight.model)) {
+        c.text({164,380,252,27},L"历史模式 · 满改    /    G 限值按满油",12,gray,2);
+        button(c,{427,382,98,24},L"战雷 Wiki  ↗",[this,stats] {
+            W url=L"https://wiki.warthunder.com/unit/"+wide(stats->id);
+            if(INT_PTR(ShellExecuteW(main,L"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32)
+                report(L"无法打开战雷 Wiki");
+        },false,mint,12);
+        constexpr int x[]={43,148,244,344,425,529};
+        constexpr const wchar_t* labels[]={L"最大速度",L"对应海拔",L"最大高度",L"回转时间",L"极限 G 值"};
+        auto values=stats->readings(l.imperial);
+        for(int i=0;i<5;++i) {
+            int w=x[i+1]-x[i]-4;
+            c.text({x[i],410,w,21},labels[i],13,gray);
+            c.text({x[i],432,w,29},values[i],15,mint,0,true,true);
+        }
+    } else {
+        c.text({43,411,480,42},flight.model.empty()?L"等待读取机型":L"战雷 Wiki 暂无该机型的性能数据",14,gray);
+    }
     estimates(c,l.imperial);
     c.fill({25,485,850,49},panel,8);
     if(flight.engines.empty()) {

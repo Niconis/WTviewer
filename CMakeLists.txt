@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(WTviewer VERSION 1.8.1 LANGUAGES CXX RC)
+project(WTviewer VERSION 1.8.2 LANGUAGES CXX RC)
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "WTviewer requires 64-bit Windows")
 endif()
@@ -12,7 +12,7 @@ if(MSVC)
                       "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:Release>>:/O1;/Gy;/Gw>")
   add_link_options("$<$<CONFIG:Release>:/OPT:REF;/OPT:ICF>")
 endif()
-add_library(telemetry STATIC src/core.cpp src/wep.cpp src/cooling.cpp src/files.cpp
+add_library(telemetry STATIC src/core.cpp src/wiki.cpp src/wep.cpp src/cooling.cpp src/files.cpp
   src/live.cpp src/client.cpp src/session.cpp src/storage.cpp)
 target_include_directories(telemetry PUBLIC src)
 target_include_directories(telemetry SYSTEM PUBLIC third_party)

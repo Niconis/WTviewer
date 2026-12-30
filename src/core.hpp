@@ -197,11 +197,14 @@ struct CoolingGuide {
     void update(Ms t,Values& v,const Engines& engines);
     bool linked() const;
     WhiteLimits limits() const;
-    W speedReference(bool imperial) const;
-    W settings() const;
     W target(bool imperial) const;
-    W seaLevel() const;
 };
+struct WikiPerformance {
+    const char* id;
+    double speedKmh, speedAltitudeM, ceilingM, turnSeconds, negativeG, positiveG;
+    std::array<W,5> readings(bool imperial) const;
+};
+const WikiPerformance* wikiPerformance(const S& model);
 enum class Status { Offline, Waiting, Flying, Lost, Hangar };
 inline constexpr Ms staleMs=1000;
 struct Flight {

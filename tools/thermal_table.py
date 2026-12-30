@@ -10,33 +10,6 @@ import re
 import sys
 
 
-# Pitch overrides for sea-level tests, in percent of the MEC slider.
-PITCH = {
-    33: "tbd-1",
-    75: "p-39n p-39n_su p-39q_25 p-47d_16_re p-47d-28 p-47d-30",
-    80: "p-61c_1",
-    85: "am-1_mauler f2g-1 f7f1 f_47n_25_re_china p-39k_1 p-400 p-47d p-47d_22_re "
-        "p-47d_23_re p-47d_ussr p-47m-1-re p-47n-15 thunderbolt_mk1",
-    90: "p-51d-30_usaaf_korea",
-}
-# Measured sea-level reference speeds for specific aircraft. For all others
-# use the FM nominal speed only as an input to the airflow approximation.
-TESTS = {"p-51h-5_na": 678, "p-47d-28": 613, "p-51d-30_usaaf_korea": 620,
-         "f2g-1": 673, "p-47n-15": 596, "p-39n": 585, "p-61c_1": 580}
-
-
-def pitch_setting(name, prop):
-    for pct, names in PITCH.items():
-        if name in names.split():
-            return pct
-    # Direct blade control isn't the same as a constant-speed governor.
-    if prop["IsControllable"] and prop["GovernorType"] in (1, 2):
-        return 100
-    if prop["AllowAutoProp"]:
-        return -1
-    return -2 if not prop["IsControllable"] else 0
-
-
 def white_limit(temp, key):
     # Approximate a new engine's 10-minute colour boundary by interpolating
     # thermal wear rate. Keep the last whole degree below that boundary.
@@ -53,17 +26,13 @@ def white_limit(temp, key):
     return None
 
 
-def coefficients(name, data):
+def coefficients(data):
     if "Temperature" in data:  # Local reduced parameter cache
-        engine, prop, speed = data, data["Propellor"], data["v0"]
+        engine, prop = data, data["Propellor"]
     else:
         engine = data.get("EngineType0", data.get("Engine0"))
-        speed = data["MaxSpeedNearGround"]
         p = data.get("PropellerType0", data.get("Propeller0"))
-        prop = ({"GovernorType": p["Governor"]["GovernorType"],
-                 "IsControllable": p["Controls"]["HasManualPitchControl"],
-                 "AllowAutoProp": p["Controls"]["HasAutoPitchControl"]}
-                if p else engine["Propellor"])
+        prop = p["Governor"] if p else engine["Propellor"]
     if prop["GovernorType"] == 9:
         return None
     controls, temp = engine["Controls"], engine["Temperature"]
@@ -88,7 +57,7 @@ def coefficients(name, data):
         values = (target, temp[kind + "MinRadiatorThermalConductionCoeff"], power,
                   temp[key + "Inertia"], heat(low), heat(normal), heat(peak))
         return "{" + ",".join(f"{v:.5g}" for v in values) + "}"
-    params = (flags, pitch_setting(name, prop), TESTS.get(name, 0), round(speed),
+    params = (flags,
               temp["CoolingEffectiveAirSpeed"], low["ManifoldPressure"],
               normal["ManifoldPressure"], peak["ManifoldPressure"])
     return ",".join([*(f"{v:.6g}" for v in params), channel("Water"), channel("Oil")])
@@ -105,7 +74,7 @@ def generate(folder, mapping):
         path = folder / (name + ".blkx")
         if not path.exists():
             path = folder / (name + ".json")
-        row = coefficients(name, json.loads(path.read_text(encoding="utf8")))
+        row = coefficients(json.loads(path.read_text(encoding="utf8")))
         if row:
             result.append('    {"' + key + '",' + row + '},')
     print(len(result)-1, "aircraft IDs")
