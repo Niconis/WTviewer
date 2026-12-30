@@ -73,6 +73,9 @@ inline constexpr Spec spec[] = {
     {"thrust_to_weight", L"推重比", L"推重比", L"", L"", 1, 3}
 };
 static_assert(std::size(spec) == Count);
+// Keep one persisted layout slot. Power/weight is stored in hp/kg.
+inline constexpr Spec powerWeightSpec={"power_to_weight_hp_per_kg", L"功重比", L"功重比", L"hp/kg", L"hp/lb", 0.45359237, 3};
+bool usesPowerWeight(const S& model);
 using Values = std::array<Num, Count>;
 using Engines = std::map<int, std::array<Num, MotorCount>>;
 using WhiteLimits=std::array<int,2>; // main, oil in Celsius. Zero pair uses the FM.
@@ -96,11 +99,14 @@ using MotorData=std::array<Num,MotorCount>;
 inline bool needsPropulsivePower(const MotorData& m) {
     return m[Thrust] && (!m[Hp] || (*m[Hp]==0 && !m[Magneto] && *m[Thrust]>0));
 }
+inline double hpPerKgf(double tasKmh) {
+    return 9.80665*(tasKmh/3.6)/745.6998715822702;
+}
 inline Num enginePower(const MotorData& m,Num tas) {
     if(!needsPropulsivePower(m)) return m[Hp];
     if(!tas || *tas<0) return {};
     // kgf × m/s -> watts -> mechanical horsepower. Keep raw hp for WEP detection.
-    return *m[Thrust]*9.80665*(*tas/3.6)/745.6998715822702;
+    return *m[Thrust]*hpPerKgf(*tas);
 }
 struct Event {
     std::optional<WepSeed> seed;
@@ -194,6 +200,12 @@ struct Flight {
     void push(const Event& e);
     void refreshWep(Ms now);
     std::optional<Event> timeout(Ms now,bool indicators) const;
+    Num propulsionRatio() const;
+    const Spec& field(int i) const;
+    W fieldUnit(int i,bool imperial) const {
+        const auto& item=field(i);
+        return imperial?item.us:item.unit;
+    }
     W value(int i, bool imperial,int engine=0) const;
 };
 inline W unit(int i,bool imperial) { return imperial ? spec[i].us : spec[i].unit; }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(WTviewer VERSION 2.0.0 LANGUAGES CXX RC)
+project(WTviewer VERSION 2.1.0 LANGUAGES CXX RC)
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "WTviewer requires 64-bit Windows")
 endif()
@@ -15,7 +15,7 @@ endif()
 option(CMAKE_UNITY_BUILD "Compile related sources together" ON)
 configure_file(src/version.h.in generated/version.h @ONLY)
 add_library(telemetry STATIC
-  src/core.cpp src/wiki.cpp src/wep.cpp src/cooling.cpp
+  src/core.cpp src/propulsion.cpp src/wiki.cpp src/wep.cpp src/cooling.cpp
   src/layout.cpp src/profiles.cpp src/codec.cpp src/recording.cpp
   src/timeline.cpp src/replay_store.cpp src/log_reader.cpp src/csv.cpp src/example.cpp
   src/live.cpp src/client.cpp src/session.cpp src/storage.cpp)

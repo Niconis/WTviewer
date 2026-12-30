@@ -115,7 +115,7 @@ static void rawFields(Json& d,const Event& a,const Layout& l) {
     // The full preset still records the overview and replay chart series.
     const bool full=l.engines && l.order.size()==std::size(displayFields);
     for(int i=0;i<Energy;i++) {
-        bool chosen=(derived && i==TAS) || full || l.has(i) || ((i==Alt || i==TAS) && (l.has(Energy) || l.has(Rate))) ||
+        bool chosen=((derived || ratio) && i==TAS) || full || l.has(i) || ((i==Alt || i==TAS) && (l.has(Energy) || l.has(Rate))) ||
             (i==Fuel && (l.has(Range) || timers || ratio)) || (cool && (i==IAS || i==Alt));
         if(chosen && a.values[i]) d[spec[i].key]=*a.values[i];
     }
@@ -133,7 +133,7 @@ static void rawFields(Json& d,const Event& a,const Layout& l) {
     if(wep && a.values[Wep]) d[spec[Wep].key]=*a.values[Wep];
     for(auto& [id,motor]:a.engines) for(int m=0;m<MotorCount;m++) {
         bool chosen=(l.engines && m<=Hp) || (m==Rpm && (timers || rpm)) || (m==Throttle && timers) ||
-                    (m==Hp && power) || (m==Efficiency && eff) || (cool && m!=Efficiency && m!=Thrust) ||
+                    (m==Hp && (power || ratio)) || (m==Efficiency && (eff || ratio)) || (cool && m!=Efficiency && m!=Thrust) ||
                     (m==Thrust && (ratio || derived || (timers && jetMotor(motor)))) ||
                     (m==Magneto && motor[Hp]==0 && (power || l.engines)) ||
                     // Once thrust is recorded, retain the evidence used to rule out jet reheat.

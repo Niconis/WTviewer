@@ -25,11 +25,30 @@ void Timeline::csv(const fs::path& path,Ms start,Ms stop,const Layout& l) const 
     Flight f;
     size_t cursor=0;
     if(start>0) seek(f,cursor,start-1);
-    const bool initial=cursor && (cursor>=events.size() || events[cursor].t>start || events[cursor].indicators);
+    // Apply IDs at the cut before emitting the initial row. Otherwise a late
+    // ID at exactly start produces both a blank and a populated ratio there.
+    while(cursor<events.size() && events[cursor].t==start && events[cursor].indicators)
+        f.push(event(cursor++));
+    const bool initial=f.lastState>=0 && (cursor>=events.size() || events[cursor].t>start);
     if(l.engines || rpm || power || eff) {
         if(initial) include(f.engines);
         for(size_t j=cursor;j<events.size() && events[j].t<=stop;++j)
             if(!events[j].indicators) include(event(j).engines);
+    }
+    // A log may change aircraft. Never mix hp/kg and a dimensionless ratio
+    // in the same column, even if the HUD uses the same slot for both.
+    constexpr int powerRatio=Count;
+    bool hasPowerRatio=false,hasThrustRatio=false;
+    if(l.has(ThrustWeight)) {
+        auto includeRatio=[&](const S& model) {
+            if(usesPowerWeight(model)) hasPowerRatio=true;
+            else if(!model.empty()) hasThrustRatio=true;
+        };
+        includeRatio(f.model);
+        for(size_t j=cursor;j<events.size() && events[j].t<=stop;++j) {
+            const auto& e=events[j];
+            if(e.indicators && e.health==Health::online) includeRatio(types[e.payload].model);
+        }
     }
     // Expand each selected engine reading at its chosen position, once per engine.
     std::vector<std::pair<int,int>> ordered;
@@ -37,6 +56,9 @@ void Timeline::csv(const fs::path& path,Ms start,Ms stop,const Layout& l) const 
         const auto motor=motorFor(i);
         if(motor!=MotorCount) {
             for(auto col:columns) if(col.second==motor || (motor==Hp && col.second==propulsive)) ordered.push_back(col);
+        } else if(i==ThrustWeight) {
+            if(hasThrustRatio || !hasPowerRatio) ordered.emplace_back(0,ThrustWeight);
+            if(hasPowerRatio) ordered.emplace_back(0,powerRatio);
         } else {
             ordered.emplace_back(0,i);
             if(i==Cooling) ordered.emplace_back(0,OilCooling);
@@ -48,7 +70,10 @@ void Timeline::csv(const fs::path& path,Ms start,Ms stop,const Layout& l) const 
     out.open(path,std::ios::binary);
     out<<std::setprecision(12)<<"elapsed_ms,valid";
     for(auto [id,m]:ordered) {
-        S key=!id?spec[m].key:m==propulsive?"propulsive_power "+std::to_string(id)+", hp":engineKey(id,m);
+        S key;
+        if(!id) key=(m==powerRatio?powerWeightSpec:spec[m]).key;
+        else if(m==propulsive) key="propulsive_power "+std::to_string(id)+", hp";
+        else key=engineKey(id,m);
         out<<",\""<<key<<"\"";
     }
     out<<"\r\n";
@@ -57,7 +82,12 @@ void Timeline::csv(const fs::path& path,Ms start,Ms stop,const Layout& l) const 
         f.refreshWep(t);
         out<<t<<','<<(f.state==Status::Flying?1:0);
         for(auto [id,m]:ordered) {
-            if(!id) { cell(f.v[m]); continue; }
+            if(!id) {
+                if(m==powerRatio || m==ThrustWeight)
+                    cell((m==powerRatio)==usesPowerWeight(f.model)?f.v[ThrustWeight]:Num{});
+                else cell(f.v[m]);
+                continue;
+            }
             auto it=f.engines.find(id);
             if(it==f.engines.end()) { cell({}); continue; }
             const auto& engine=it->second;

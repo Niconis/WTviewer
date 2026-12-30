@@ -432,6 +432,66 @@ static void checkWiki() {
     TEST(!wikiPerformance("") && !wikiPerformance("meteor_fmk8_reaper_unknown"));
 }
 
+static void checkWeightRatios(const fs::path& temp) {
+    Layout l; l.order={ThrustWeight};
+    auto piston=decode(10,false,{{"valid",true},{"power 1, hp",2000},{"Mfuel, kg",613}});
+    auto recorded=[&](const Event& e){return decode(e.t,false,row(e,l,0).at("data"));};
+    Flight f;
+    f.push(recorded(piston));
+    TEST(!f.v[ThrustWeight]);
+    auto id=plane(20,"p-51h-5_na");
+    f.push(id);
+    TEST(W(f.field(ThrustWeight).label)==L"功重比" && f.fieldUnit(ThrustWeight,false)==L"hp/kg");
+    TEST(f.value(ThrustWeight,false)==L"0.500" && f.value(ThrustWeight,true)==L"0.227");
+    TEST(f.fieldUnit(ThrustWeight,true)==L"hp/lb");
+    auto off=piston; off.t=25; off.engines[1][Hp]=0; off.engines[1][Thrust]=600;
+    f.push(off); TEST(f.v[ThrustWeight]==0);
+    off.engines[1][Hp].reset(); f.push(off); TEST(!f.v[ThrustWeight]);
+    f.push(plane(30,"f-82e"));
+    auto twin=piston; twin.t=40; twin.values[Fuel]=730; f.push(twin);
+    TEST(!f.v[ThrustWeight]);
+    twin.engines[2][Hp]=1200; f.push(recorded(twin));
+    TEST(f.v[ThrustWeight]==.4);
+    auto mixedId=plane(50,"fr_1_fireball");
+    f.push(mixedId);
+    TEST(!f.v[ThrustWeight] && W(f.field(ThrustWeight).code)==L"推重比");
+    auto mixed=decode(60,false,{{"valid",true},{"Mfuel, kg",150},{"TAS, km/h",360},
+        {"power 1, hp",1000},{"efficiency 1, %",80},{"thrust 2, kgs",800},{"power 2, hp",0}});
+    f.push(recorded(mixed));
+    TEST(std::abs(*f.v[ThrustWeight]-(800+800*745.69987158/980.665)/4000)<1e-10);
+    TEST(f.fieldUnit(ThrustWeight,false).empty() && f.value(ThrustWeight,true)==L"0.352");
+    auto placeholder=mixed; placeholder.engines[1][Thrust]=0; f.push(placeholder);
+    TEST(f.value(ThrustWeight,false)==L"0.352");
+    auto stationary=mixed; stationary.values[TAS]=0; f.push(stationary); TEST(!f.v[ThrustWeight]);
+    stationary.engines[1][Thrust]=400; stationary.t=70; f.push(recorded(stationary));
+    TEST(f.v[ThrustWeight]==.3);
+    auto partial=mixed; partial.engines[1][Efficiency].reset(); f.push(partial); TEST(!f.v[ThrustWeight]);
+    partial=mixed; partial.engines.erase(2); f.push(partial); TEST(!f.v[ThrustWeight]);
+    f.push(plane(80,"me-262c-1a"));
+    auto boost=decode(90,false,{{"valid",true},{"Mfuel, kg",505},{"Mfuel 1, kg",500},
+        {"thrust 1, kgs",900},{"thrust 2, kgs",900},{"thrust 3, kgs",1200}});
+    f.push(recorded(boost));
+    TEST(f.v[ThrustWeight]==.5 && !usesPowerWeight(f.model));
+    f.push(plane(100,"me_264"));
+    auto heavy=decode(110,false,{{"valid",true},{"Mfuel, kg",850}});
+    for(int i=1;i<=4;++i) heavy.engines[i][Thrust]=550;
+    f.push(recorded(heavy));
+    TEST(f.v[ThrustWeight]==.1 && !usesPowerWeight(f.model));
+    Timeline log;
+    for(auto e:{recorded(piston),id,mixedId,recorded(mixed),recorded(stationary)}) log.add(e);
+    log.prepare();
+    size_t cursor=0;
+    log.seek(f,cursor,60); TEST(f.value(ThrustWeight,false)==L"0.352");
+    log.seek(f,cursor,20); TEST(f.v[ThrustWeight]==.5 && usesPowerWeight(f.model));
+    auto file=temp/"ratios.csv";
+    log.csv(file,0,70,l);
+    auto data=contents(file);
+    TEST(data.find("\"thrust_to_weight\",\"power_to_weight_hp_per_kg\"")!=S::npos);
+    TEST(data.find("20,1,,0.5\n")!=S::npos && data.find("70,1,0.3,\n")!=S::npos);
+    log.csv(file,20,40,l);
+    TEST(contents(file)=="elapsed_ms,valid,\"power_to_weight_hp_per_kg\"\n20,1,0.5\n");
+}
+
 static void checkPropulsion(const fs::path& temp) {
     auto twin=decode(10,false,{{"valid",true},{"thrust 1, kgs",1000},{"power 1, hp",0},
         {"thrust 2, kgs",5000},{"efficiency 1, %",0},{"TAS, km/h",360},{"Mfuel, kg",480}});
@@ -744,6 +804,7 @@ int main(int argc,char** argv) try {
     } else {
         checkReplayStorage();
         checkWiki();
+        checkWeightRatios(temp);
         checkPropulsion(temp);
         checkPowerAndWep(temp);
         checkJetTimers(temp);

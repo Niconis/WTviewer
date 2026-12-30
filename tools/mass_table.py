@@ -1,8 +1,23 @@
-"""Build the offline empty mass table from flightmodels/{fm/,*.blkx} and central-fm.json."""
+"""Build the offline empty mass and propulsion table from flightmodels/{fm/,*.blkx} and central-fm.json."""
 import json
 from pathlib import Path
 import re
 import sys
+
+
+# One character per 8111 engine, in FM Engine0, Engine1, ... order.
+KINDS = {"Inline": "P", "Radial": "P", "TurboProp": "T",
+         "Jet": "J", "PVRD": "J", "Rocket": "R"}
+
+
+def propulsion(data):
+    count = sum(bool(re.fullmatch(r"Engine\d+", key)) for key in data)
+    kinds = []
+    for i in range(count):
+        engine = data[f"Engine{i}"]
+        definition = data.get(f"EngineType{engine.get('Type')}", engine)
+        kinds.append(KINDS[definition["Main"]["Type"]])
+    return "".join(kinds)
 
 
 def generate(folder, mapping):
@@ -10,7 +25,7 @@ def generate(folder, mapping):
     for path in (folder / "fm").glob("*.blkx"):
         data = json.loads(path.read_bytes())
         empty = data.get("Mass", {}).get("EmptyMass", 0)
-        engines = sum(bool(re.fullmatch(r"Engine\d+", key)) for key in data)
+        engines = propulsion(data)
         if empty > 0 and engines:
             models[path.stem] = (empty, engines)
     ids = {name: name for name in models}
@@ -26,8 +41,8 @@ def generate(folder, mapping):
     for name, fm in sorted(ids.items()):
         if fm in models:
             assert re.fullmatch("[a-z0-9_.-]+", name)
-            mass, count = models[fm]
-            rows.append(f'    {{"{name}",{mass},{count}}},')
+            mass, kinds = models[fm]
+            rows.append(f'    {{"{name}",{mass},"{kinds}"}},')
     target = Path(__file__).resolve().parents[1] / "src" / "mass_data.inc"
     target.write_text("\n".join(rows) + "\n", encoding="utf8", newline="\n")
     print(len(models), "flight models,", len(rows)-1, "IDs")

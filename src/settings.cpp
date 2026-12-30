@@ -66,10 +66,10 @@ void App::designer(Canvas& c) {
         if(b.has(mouseX,mouseY)) c.fill(b,sub,4);
         c.fill({44,y+6,15,15},on?mint:line,4);
         if(on) {c.path(47,y+13,51,y+17,bg,2);c.path(51,y+17,56,y+10,bg,2);}
-        c.text({70,y,123,26},spec[i].label,14,on?white:gray);
-        W suffix=(i==Range || i==Wep || i==Boost)?L"分:秒":unit(i,l.imperial);
+        c.text({70,y,123,26},flight.field(i).label,14,on?white:gray);
+        W suffix=(i==Range || i==Wep || i==Boost)?L"分:秒":flight.fieldUnit(i,l.imperial);
         if((i>=Energy && i<=Wep) || i==Boost) suffix=L"估算  "+suffix;
-        if(i==ThrustWeight) suffix=L"估算";
+        if(i==ThrustWeight) suffix=L"估算  "+suffix;
         if(i==Cooling) suffix=flight.cooling.linked()?L"油水联动 %":L"主散热 · 滑油 %";
         c.text({192,y,103,26},suffix,12,quiet,2);
         action(b,[this,i,on] {
@@ -116,9 +116,9 @@ void App::designer(Canvas& c) {
     }
     button(c,{715,279,141,31},l.engines?L"折叠发动机组":L"显示发动机组",[this]{layout().engines=!layout().engines;changed();},l.engines);
     if(l.alpha) c.fill({447,324,409,57},0x08121D,6,l.alpha*255/100);
-    c.text({458,325,88,55},spec[l.order[0]].code,14,palette[l.color],0,true);
+    c.text({458,325,88,55},flight.field(l.order[0]).code,14,palette[l.color],0,true);
     c.text({546,325,l.order[0]==Cooling?196:145,55},flight.value(l.order[0],l.imperial),l.order[0]==Cooling?std::min(l.font,19):l.font,white,1,true,l.order[0]!=Cooling);
-    c.text({693,325,65,55},unit(l.order[0],l.imperial),13,gray);
+    c.text({693,325,65,55},flight.fieldUnit(l.order[0],l.imperial),13,gray);
     c.text({750,325,92,55},L"首项预览",12,quiet,2);
     c.fill({428,413,447,123},panel,10);
     c.text({448,424,237,31},model(),15,white,0,true);

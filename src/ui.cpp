@@ -184,9 +184,9 @@ void App::estimates(Canvas& c,bool imperial) {
     c.text({578,270,170,26},L"飞行估算",16,white,0,true);
     int y=295;
     for(int i:{Energy,Rate,Range,Wep,Boost,ThrustWeight}) {
-        c.text({578,y,103,18},spec[i].label,14,gray);
+        c.text({578,y,103,18},flight.field(i).label,14,gray);
         c.text({681,y,117,18},flight.value(i,imperial),17,mint,2,true,true);
-        c.text({805,y,65,18},unit(i,imperial),12,gray);
+        c.text({805,y,65,18},flight.fieldUnit(i,imperial),12,gray);
         y+=18;
     }
     c.fill({578,407,276,1},line);

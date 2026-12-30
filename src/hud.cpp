@@ -106,10 +106,10 @@ HudSize App::drawHud() {
         for(int j=0;j<rows;j++) {
             auto [i,engine]=items[j];
             W value=flight.value(i,l.imperial,engine);
-            W u=unit(i,l.imperial);
+            W u=flight.fieldUnit(i,l.imperial);
             Ink tint=white;
             if(i==Cooling && flight.cooling.insufficient) tint=orange;
-            W code=spec[i].code;
+            W code=flight.field(i).code;
             if(i==EnginePower && engine && needsPropulsivePower(flight.engines.at(engine))) code=L"推进功率";
             if(engine && (flight.engines.size()>1 || engine!=1)) code+=L" #"+std::to_wstring(engine);
             const bool paired=i==Cooling && !flight.cooling.linked();
