@@ -416,6 +416,48 @@ static void checkJetTimers(const fs::path& temp) {
     f.push(plane(15000,"me-262c-2b_other"));
     f.push(state); TEST(!f.v[Wep]);
 }
+static void checkPropulsion(const fs::path& temp) {
+    auto twin=decode(10,false,{{"valid",true},{"thrust 1, kgs",1000},{"power 1, hp",0},
+        {"thrust 2, kgs",5000},{"efficiency 1, %",0},{"TAS, km/h",360},{"Mfuel, kg",480}});
+    Flight f;
+    f.push(twin);
+    TEST(f.value(PropEfficiency,false,1)==L"—");
+    TEST(!f.v[ThrustWeight] && f.value(EnginePower,false,1)==L"1315.1");
+    TEST(f.value(EnginePower,true,2)==L"6575.5" && f.engines.at(1)[Hp]==0);
+    auto id=plane(20,"a-10a_early");
+    f.push(id);
+    TEST(f.value(ThrustWeight,true)==L"0.500");
+    Layout l; l.order={ThrustWeight,EnginePower};
+    auto replay=decode(10,false,row(twin,l,0).at("data"));
+    Timeline tape; tape.add(replay); tape.add(id); tape.prepare();
+    size_t cursor=0;
+    tape.seek(f,cursor,20);
+    TEST(f.v[ThrustWeight]==.5 && f.value(EnginePower,false,2)==L"6575.5");
+    auto file=temp/"propulsion.csv";
+    tape.csv(file,0,20,l);
+    TEST(contents(file).find("thrust_to_weight\",\"propulsive_power 1, hp\"")!=S::npos);
+    TEST(contents(file).find("20,1,0.5,1315.09")!=S::npos);
+    l.order={ThrustWeight};
+    twin.values[TAS]=0; twin.t=30; f.push(twin);
+    TEST(f.value(EnginePower,false)==L"0" && f.v[ThrustWeight]==.5);
+    twin.tanks.mass=500; twin.t=40;
+    f.push(decode(40,false,row(twin,l,0).at("data")));
+    TEST(f.v[ThrustWeight]==6000./12500);
+    twin.engines.erase(2); twin.values[TAS].reset(); twin.t=50; f.push(twin);
+    TEST(!f.v[ThrustWeight] && f.value(EnginePower,false)==L"—");
+    f={}; f.push(plane(0,"wyvern_s4"));
+    twin.tanks={}; twin.values[TAS]=360; twin.values[Fuel]=495; f.push(twin);
+    TEST(f.v[ThrustWeight]==.125 && f.value(EnginePower,false)==L"1315.1");
+    twin.engines[1][Hp]=3000; f.push(twin);
+    TEST(f.value(EnginePower,false)==L"3000.0");
+    twin.engines[1][Hp]=0; twin.engines[1][Magneto]=0; f.push(twin);
+    TEST(f.value(EnginePower,false)==L"0");
+    l.order={ThrustWeight,Wep};
+    auto prop=decode(60,false,row(twin,l,0).at("data"));
+    TEST(prop.engines.at(1)[Thrust]==1000 && !jetMotor(prop.engines.at(1)));
+    twin.values[Fuel].reset(); f.push(twin); TEST(!f.v[ThrustWeight]);
+}
+
 static void checkPowerAndWep(const fs::path& temp) {
     Flight f;
     f.push(throttle(0,110));
@@ -651,6 +693,7 @@ int main(int argc,char** argv) try {
         fs::create_directories(argv[2]);
         for(int i=0;i<5;i++) writeSample(fs::path(argv[2])/("demo"+std::to_string(i)+".jsonl"),example(i));
     } else {
+        checkPropulsion(temp);
         checkPowerAndWep(temp);
         checkJetTimers(temp);
         checkIndexedFuel(temp);

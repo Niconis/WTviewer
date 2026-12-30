@@ -75,6 +75,7 @@ INT_PTR CALLBACK modelDialog(HWND h,UINT msg,WPARAM w,LPARAM l) {
 std::vector<S> App::searchModels(const W& query) const {
     static const auto builtIn=[] {
         auto ids=thermalModels();
+        for(auto& id:massModels()) ids.push_back(std::move(id));
         for(auto& id:powerModels()) ids.push_back(std::move(id));
         return ids;
     }();

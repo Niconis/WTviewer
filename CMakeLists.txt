@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(WTviewer VERSION 1.8 LANGUAGES CXX RC)
+project(WTviewer VERSION 1.8.1 LANGUAGES CXX RC)
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "WTviewer requires 64-bit Windows")
 endif()

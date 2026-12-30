@@ -61,14 +61,15 @@ void App::designer(Canvas& c) {
     auto order=l.order;
     for(int i:displayFields) if(!l.has(i)) order.push_back(i);
     for(int n=0;n<int(order.size());n++) {
-        int i=order[n],y=182+n*25;bool on=l.has(i);
-        Box b{34,y,267,25};
+        int i=order[n],y=182+n*23;bool on=l.has(i);
+        Box b{34,y,267,23};
         if(b.has(mouseX,mouseY)) c.fill(b,sub,4);
         c.fill({44,y+6,15,15},on?mint:line,4);
         if(on) {c.path(47,y+13,51,y+17,bg,2);c.path(51,y+17,56,y+10,bg,2);}
         c.text({70,y,123,26},spec[i].label,14,on?white:gray);
         W suffix=(i==Range || i==Wep || i==Boost)?L"分:秒":unit(i,l.imperial);
         if((i>=Energy && i<=Wep) || i==Boost) suffix=L"估算  "+suffix;
+        if(i==ThrustWeight) suffix=L"估算";
         if(i==Cooling) suffix=flight.cooling.linked()?L"油水联动 %":L"主散热 · 滑油 %";
         c.text({192,y,103,26},suffix,12,quiet,2);
         action(b,[this,i,on] {
@@ -79,9 +80,9 @@ void App::designer(Canvas& c) {
             if(!on && found==v.end()) v.push_back(i);
             changed();
         });
-        if(on && n>0) button(c,{321,y+2,31,22},L"↑",[this,n]{
+        if(on && n>0) button(c,{321,y+1,31,21},L"↑",[this,n]{
             auto& v=layout().order;if(n<int(v.size())) std::swap(v[n],v[n-1]);changed();});
-        if(on && n+1<int(l.order.size())) button(c,{361,y+2,31,22},L"↓",[this,n]{
+        if(on && n+1<int(l.order.size())) button(c,{361,y+1,31,21},L"↓",[this,n]{
             auto& v=layout().order;if(n+1<int(v.size()))std::swap(v[n],v[n+1]);changed();});
     }
     c.fill({428,140,447,260},panel,10);

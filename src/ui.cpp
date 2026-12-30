@@ -4,11 +4,12 @@ namespace wt {
 namespace {
 constexpr int chartIds[]={IAS,Alt,Load,Fuel};
 constexpr Ink chartInk[]={mint,blue,orange,0xC8A8FF};
-W engineText(const std::array<Num, MotorCount>& m,bool us) {
+W engineText(const std::array<Num, MotorCount>& m,Num tas,bool us) {
     W out;
     if(m[Throttle]) out+=L"油门  "+fixed(*m[Throttle])+L"%     ";
     if(m[Rpm]) out+=L"转速  "+fixed(*m[Rpm])+L" rpm     ";
-    if(m[Hp]) out+=L"功率  "+fixed(*m[Hp],*m[Hp]==0?0:1)+L" hp     ";
+    if(auto hp=enginePower(m,tas)) out+=(needsPropulsivePower(m)?L"推进功率  ":L"功率  ")+fixed(*hp,*hp==0?0:1)+L" hp     ";
+    if(m[Thrust]) out+=L"推力  "+fixed(*m[Thrust])+L" kgf     ";
     if(m[Efficiency]) out+=L"桨效  "+fixed(*m[Efficiency])+L"%     ";
     for(int i=Oil;i<=Water;i++) if(m[i])
         out+=W(i==Oil?L"油温  ":L"水温  ")+fixed(us?*m[i]*1.8+32:*m[i])+(us?L" °F    ":L" °C    ");
@@ -130,7 +131,7 @@ void App::overview(Canvas& c) {
         int n=int(flight.engines.size());enginePage=std::clamp(enginePage,0,n-1);
         auto it=std::next(flight.engines.begin(),enginePage);
         c.text({43,485,94,49},L"发动机 "+std::to_wstring(it->first),15,white,0,true);
-        c.text({140,485,n>1?606:716,49},engineText(it->second,l.imperial),14,gray);
+        c.text({140,485,n>1?606:716,49},engineText(it->second,flight.v[TAS],l.imperial),14,gray);
         if(n>1) button(c,{754,494,106,31},L"下一台  ›",[this,n]{enginePage=(enginePage+1)%n;});
     }
 }
@@ -167,11 +168,11 @@ void App::estimates(Canvas& c,bool imperial) {
     }
     c.text({578,270,170,26},L"飞行估算",16,white,0,true);
     int y=295;
-    for(int i:{Energy,Rate,Range,Wep,Boost}) {
-        c.text({578,y,103,22},spec[i].label,14,gray);
-        c.text({681,y,117,22},flight.value(i,imperial),17,mint,2,true,true);
-        c.text({805,y,65,22},unit(i,imperial),12,gray);
-        y+=22;
+    for(int i:{Energy,Rate,Range,Wep,Boost,ThrustWeight}) {
+        c.text({578,y,103,18},spec[i].label,14,gray);
+        c.text({681,y,117,18},flight.value(i,imperial),17,mint,2,true,true);
+        c.text({805,y,65,18},unit(i,imperial),12,gray);
+        y+=18;
     }
     c.fill({578,407,276,1},line);
     c.text({578,411,76,30},L"推荐散热",14,gray);

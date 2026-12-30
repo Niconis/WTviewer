@@ -124,6 +124,11 @@ Event decode(Ms t, bool indicators,const Json& d) {
         if(kind>=Efficiency && kind<=OilRadiator && n && (*n<0 || *n>100)) continue;
         if(n && r.ec==std::errc{} && r.ptr==end && id>0 && id<=128) a.engines[id][kind]=n;
     }
+    // Jets can report a placeholder zero for a propeller they do not have.
+    for(auto& entry:a.engines) {
+        auto& motor=entry.second;
+        if(motor[Thrust] && jetMotor(motor) && motor[Efficiency]==0) motor[Efficiency].reset();
+    }
     // Some hangar aircraft publish valid telemetry with an empty preview
     // tank. Don't confuse an engine-off aircraft on an active map with it.
     auto kg=[&](const char* key) {
@@ -213,6 +218,32 @@ void Flight::refreshWep(Ms now) {
     v[Wep]=active?wep.remaining(now):Num{};
     v[Boost]=active?wep.boostRemaining(now):Num{};
 }
+namespace {
+struct AircraftMass { const char* name; double emptyKg; int engines; };
+constexpr AircraftMass aircraftMasses[]={
+#include "mass_data.inc"
+};
+Num thrustWeight(const Flight& f) {
+    if(f.model.empty() || !f.v[Fuel] || *f.v[Fuel]<0 || f.engines.empty()) return {};
+    auto it=std::lower_bound(std::begin(aircraftMasses),std::end(aircraftMasses),f.model,
+        [](const AircraftMass& a,const S& id){return a.name<id;});
+    if(it==std::end(aircraftMasses) || it->name!=f.model) return {};
+    double thrust=0,kg=it->emptyKg+*f.v[Fuel];
+    for(double extra:{f.tanks.mass,f.tanks.second,f.tanks.third}) if(extra>0) kg+=extra;
+    for(int id=1;id<=it->engines;++id) if(!f.engines.count(id)) return {};
+    for(const auto& entry:f.engines) {
+        auto force=entry.second[Thrust];
+        if(!force) return {};
+        thrust+=*force;
+    }
+    return thrust/kg;
+}
+}
+std::vector<S> massModels() {
+    std::vector<S> ids;
+    for(const auto& a:aircraftMasses) ids.emplace_back(a.name);
+    return ids;
+}
 void Flight::push(const Event& a) {
     if(a.indicators) {
         // /indicators can remain invalid for the entire test flight.
@@ -237,7 +268,10 @@ void Flight::push(const Event& a) {
             if(state==Status::Flying) wep.update(lastState,engines,v[Fuel],{},false,tanks);
         }
         if(changed || cooling.calibrated!=a.calibrated) {
-            if(changed) cooling.configure(model);
+            if(changed) {
+                cooling.configure(model);
+                v[ThrustWeight]=thrustWeight(*this);
+            }
             cooling.calibrated=a.calibrated;
             cooling.update(lastState,v,engines);
         }
@@ -270,6 +304,7 @@ void Flight::push(const Event& a) {
             cooling.configure(id);
         }
     }
+    v[ThrustWeight]=thrustWeight(*this);
     wep.update(a.t,engines,v[Fuel],v[Wep],refilled,tanks);
     refreshWep(a.t);
     history.apply(a.t,v);
@@ -288,8 +323,11 @@ std::optional<Event> Flight::timeout(Ms now,bool indicators) const {
 W Flight::value(int i,bool imperial,int engine) const {
     const auto motor=motorFor(i);
     if(motor!=MotorCount) {
-        for(const auto& [id,m]:engines)
-            if((!engine || id==engine) && m[motor]) return fixed(*m[motor],*m[motor]==0?0:spec[i].decimals);
+        for(const auto& [id,m]:engines) {
+            if(engine && id!=engine) continue;
+            auto n=motor==Hp?enginePower(m,v[TAS]):m[motor];
+            if(n) return fixed(*n,*n==0?0:spec[i].decimals);
+        }
         return L"—";
     }
     if(i==Cooling && (v[Cooling] || v[OilCooling])) {

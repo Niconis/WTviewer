@@ -22,7 +22,7 @@ Layout unpack(const Json& j,int version) {
         return std::find(std::begin(displayFields),std::end(displayFields),i)==std::end(displayFields);
     }),l.order.end());
     if(oldDefault || l.order.empty()) l.order=Layout{}.order;
-    if(oldFull) l.order.insert(l.order.end(),{Wep,Boost,EngineRpm,EnginePower,PropEfficiency,Cooling,Flaps});
+    if(oldFull) l.order.insert(l.order.end(),{Wep,Boost,EngineRpm,EnginePower,PropEfficiency,Cooling,Flaps,ThrustWeight});
     // Upgrade v1.1 layouts once. A later explicit choice to hide hp must stick.
     if(version==1 && l.has(EngineRpm) && !l.has(EnginePower))
         l.order.insert(std::next(std::find(l.order.begin(),l.order.end(),EngineRpm)),EnginePower);
@@ -61,12 +61,14 @@ S engineKey(int id,int m) {
 }
 void rawFields(Json& d,const Event& a,const Layout& l) {
     const bool wep=l.has(Wep),timers=wep || l.has(Boost),rpm=l.has(EngineRpm),power=l.has(EnginePower);
-    const bool cool=l.has(Cooling),eff=l.has(PropEfficiency);
+    const bool cool=l.has(Cooling),eff=l.has(PropEfficiency),ratio=l.has(ThrustWeight);
+    const bool derived=(power || l.engines) && std::any_of(a.engines.begin(),a.engines.end(),
+        [](const auto& entry){return needsPropulsivePower(entry.second);});
     // The full preset still records the overview and replay chart series.
     const bool full=l.engines && l.order.size()==std::size(displayFields);
     for(int i=0;i<Energy;i++) {
-        bool chosen=full || l.has(i) || ((i==Alt || i==TAS) && (l.has(Energy) || l.has(Rate))) ||
-            (i==Fuel && (l.has(Range) || timers)) || (cool && (i==IAS || i==Alt));
+        bool chosen=(derived && i==TAS) || full || l.has(i) || ((i==Alt || i==TAS) && (l.has(Energy) || l.has(Rate))) ||
+            (i==Fuel && (l.has(Range) || timers || ratio)) || (cool && (i==IAS || i==Alt));
         if(chosen && a.values[i]) d[spec[i].key]=*a.values[i];
     }
     if(l.has(Flaps) && a.values[Flaps]) d[spec[Flaps].key]=*a.values[Flaps];
@@ -74,7 +76,7 @@ void rawFields(Json& d,const Event& a,const Layout& l) {
         if(a.tanks.mainCapacity>=0) d["Mfuel0, kg"]=a.tanks.mainCapacity;
         d["Mfuel0 1, kg"]=a.tanks.capacity;
     }
-    if(l.has(Boost)) {
+    if(l.has(Boost) || ratio) {
         if(a.tanks.mass>=0) d["Mfuel 1, kg"]=a.tanks.mass;
         if(a.tanks.second>=0) d["Mfuel 2, kg"]=a.tanks.second;
         if(a.tanks.third>=0) d["Mfuel 3, kg"]=a.tanks.third;
@@ -84,7 +86,11 @@ void rawFields(Json& d,const Event& a,const Layout& l) {
     for(auto& [id,motor]:a.engines) for(int m=0;m<MotorCount;m++) {
         bool chosen=(l.engines && m<=Hp) || (m==Rpm && (timers || rpm)) || (m==Throttle && timers) ||
                     (m==Hp && power) || (m==Efficiency && eff) || (cool && m!=Efficiency && m!=Thrust) ||
-                    (timers && m==Thrust && jetMotor(motor));
+                    (m==Thrust && (ratio || derived || (timers && jetMotor(motor)))) ||
+                    (m==Magneto && motor[Hp]==0 && (power || l.engines)) ||
+                    // Once thrust is recorded, retain the evidence used to rule out jet reheat.
+                    (timers && (ratio || derived) && motor[Thrust] && !jetMotor(motor) &&
+                     (m==Magneto || m==Manifold || m==Hp || m==Efficiency));
         if(chosen && motor[m]) d[engineKey(id,m)]=*motor[m];
     }
 }
@@ -273,13 +279,20 @@ void Timeline::seek(Flight& f,size_t& cursor,Ms time) const {
 }
 void Timeline::csv(const fs::path& path,Ms start,Ms stop,const Layout& l) const {
     require(start<=stop);
+    // Propulsive horsepower is a different measurement from reported shaft hp.
+    constexpr int propulsive=MotorCount;
     std::set<std::pair<int,int>> columns;
     const bool rpm=l.has(EngineRpm),power=l.has(EnginePower),wep=l.has(Wep);
     const bool eff=l.has(PropEfficiency),cool=l.has(Cooling);
-    auto standalone=[&](int m) { return (rpm && m==Rpm) || (power && m==Hp) || (eff && m==Efficiency); };
+    auto standalone=[&](int m) { return (rpm && m==Rpm) || (power && (m==Hp || m==propulsive)) || (eff && m==Efficiency); };
     auto include=[&](const Engines& engines) {
-        for(const auto& [id,engine]:engines) for(int m=0;m<MotorCount;m++)
-            if(engine[m] && ((l.engines && m<=Hp) || standalone(m))) columns.emplace(id,m);
+        for(const auto& [id,engine]:engines) {
+            for(int m=0;m<MotorCount;m++) {
+                if(m==Hp && needsPropulsivePower(engine)) {
+                    if(power || l.engines) columns.emplace(id,propulsive);
+                } else if(engine[m] && ((l.engines && m<=Hp) || standalone(m))) columns.emplace(id,m);
+            }
+        }
     };
     Flight f;
     size_t cursor=0;
@@ -295,7 +308,7 @@ void Timeline::csv(const fs::path& path,Ms start,Ms stop,const Layout& l) const 
     for(int i:l.order) {
         const auto motor=motorFor(i);
         if(motor!=MotorCount) {
-            for(auto col:columns) if(col.second==motor) ordered.push_back(col);
+            for(auto col:columns) if(col.second==motor || (motor==Hp && col.second==propulsive)) ordered.push_back(col);
         } else {
             ordered.emplace_back(0,i);
             if(i==Cooling) ordered.emplace_back(0,OilCooling);
@@ -306,24 +319,35 @@ void Timeline::csv(const fs::path& path,Ms start,Ms stop,const Layout& l) const 
     out.exceptions(std::ios::badbit|std::ios::failbit);
     out.open(path,std::ios::binary);
     out<<std::setprecision(12)<<"elapsed_ms,valid";
-    for(auto [id,m]:ordered) out<<",\""<<(id?engineKey(id,m):spec[m].key)<<"\"";
+    for(auto [id,m]:ordered) {
+        S key=!id?spec[m].key:m==propulsive?"propulsive_power "+std::to_string(id)+", hp":engineKey(id,m);
+        out<<",\""<<key<<"\"";
+    }
     out<<"\r\n";
     auto cell=[&](Num n) { out<<','; if(n) out<<*n; };
     auto emit=[&](Ms t) {
         f.refreshWep(t);
         out<<t<<','<<(f.state==Status::Flying?1:0);
-        for(auto [id,m]:ordered) cell(!id?f.v[m]:f.engines.count(id)?f.engines.at(id)[m]:Num{});
+        for(auto [id,m]:ordered) {
+            if(!id) { cell(f.v[m]); continue; }
+            auto it=f.engines.find(id);
+            if(it==f.engines.end()) { cell({}); continue; }
+            const auto& engine=it->second;
+            if(m==propulsive) cell(needsPropulsivePower(engine)?enginePower(engine,f.v[TAS]):Num{});
+            else cell(m==Hp && needsPropulsivePower(engine)?Num{}:engine[m]);
+        }
         out<<"\r\n";
     };
     if(initial) emit(start);
     for(;cursor<events.size() && events[cursor].t<=stop;cursor++) {
         auto a=event(cursor);
         const auto before=f.state;
+        auto ratio=f.v[ThrustWeight];
         const bool hadWep=f.v[Wep].has_value(),hadBoost=f.v[Boost].has_value();
         auto previous=std::make_pair(f.v[Cooling],f.v[OilCooling]);
         f.push(a);
         // A deduplicated log can receive the aircraft ID after its only state.
-        if(!a.indicators || before!=f.state || (wep && hadWep!=f.v[Wep].has_value()) ||
+        if(!a.indicators || before!=f.state || (l.has(ThrustWeight) && ratio!=f.v[ThrustWeight]) || (wep && hadWep!=f.v[Wep].has_value()) ||
            (l.has(Boost) && hadBoost!=f.v[Boost].has_value()) ||
            (cool && previous!=std::make_pair(f.v[Cooling],f.v[OilCooling]))) emit(a.t);
     }

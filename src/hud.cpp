@@ -77,7 +77,7 @@ HudSize App::drawHud() {
     const int rows=int(items.size());
     auto showEngine=[&](const auto& m) {
         return l.engines && (m[Throttle] || m[Oil] || m[Water] ||
-                            (!standaloneRpm && m[Rpm]) || (!standalonePower && m[Hp]));
+                            (!standaloneRpm && m[Rpm]) || (!standalonePower && enginePower(m,flight.v[TAS])));
     };
     int engineRows=0;
     for(auto& entry:flight.engines) if(showEngine(entry.second)) ++engineRows;
@@ -110,6 +110,7 @@ HudSize App::drawHud() {
             Ink tint=white;
             if(i==Cooling && flight.cooling.insufficient) tint=orange;
             W code=spec[i].code;
+            if(i==EnginePower && engine && needsPropulsivePower(flight.engines.at(engine))) code=L"推进功率";
             if(engine && (flight.engines.size()>1 || engine!=1)) code+=L" #"+std::to_wstring(engine);
             const bool paired=i==Cooling && !flight.cooling.linked();
             if(horizontal) {
@@ -136,7 +137,8 @@ HudSize App::drawHud() {
             W data=L"#"+std::to_wstring(id);
             if(m[Throttle]) data+=L"   "+fixed(*m[Throttle])+L"%";
             if(!standaloneRpm && m[Rpm]) data+=L"   "+fixed(*m[Rpm])+L" rpm";
-            if(!standalonePower && m[Hp]) data+=L"   "+flight.value(EnginePower,l.imperial,id)+L" hp";
+            if(!standalonePower && enginePower(m,flight.v[TAS])) data+=
+                (needsPropulsivePower(m)?L"   推进 ":L"   ")+flight.value(EnginePower,l.imperial,id)+L" hp";
             for(int k=Oil;k<=Water;k++) if(m[k])
                 data+=W(k==Oil?L"   油 ":L"   水 ")+fixed(l.imperial?*m[k]*1.8+32:*m[k])+(l.imperial?L"°F":L"°C");
             c.text({12,top,w-22,rowHeight},data,captionSize,white,0,true);

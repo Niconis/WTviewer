@@ -39,8 +39,8 @@ S stamp();
 // Field numbers are persisted in v1 profiles. Raw telemetry stays available to
 // the overview, charts and estimators even when it isn't a selectable HUD item.
 enum Field { IAS, Alt, Climb, Load, Fuel, TAS, Mach, AoA, Energy, Rate, Range, Wep, EngineRpm, EnginePower,
-             PropEfficiency, Cooling, Flaps, OilCooling, Boost, Count };
-inline constexpr int displayFields[]={Load,Fuel,Mach,AoA,Energy,Rate,Range,Wep,Boost,EngineRpm,EnginePower,PropEfficiency,Cooling,Flaps};
+             PropEfficiency, Cooling, Flaps, OilCooling, Boost, ThrustWeight, Count };
+inline constexpr int displayFields[]={Load,Fuel,Mach,AoA,Energy,Rate,Range,Wep,Boost,EngineRpm,EnginePower,PropEfficiency,Cooling,Flaps,ThrustWeight};
 enum Motor { Throttle, Rpm, Oil, Water, Hp, Efficiency, Radiator, OilRadiator, Manifold, Magneto, Thrust, MotorCount };
 inline constexpr Motor motorFor(int field) {
     return field==EngineRpm?Rpm:field==EnginePower?Hp:field==PropEfficiency?Efficiency:MotorCount;
@@ -70,7 +70,8 @@ inline constexpr Spec spec[] = {
     {"recommended_radiator_pct", L"推荐散热", L"推荐散热", L"", L"", 1, 0},
     {"flaps, %", L"襟翼", L"襟翼", L"%", L"%", 1, 0},
     {"recommended_oil_radiator_pct", L"滑油散热器", L"滑油散热器", L"%", L"%", 1, 0},
-    {"boost_remaining_s", L"剩余助推", L"剩余助推", L"", L"", 1, 0}
+    {"boost_remaining_s", L"剩余助推", L"剩余助推", L"", L"", 1, 0},
+    {"thrust_to_weight", L"推重比", L"推重比", L"", L"", 1, 3}
 };
 static_assert(std::size(spec) == Count);
 using Values = std::array<Num, Count>;
@@ -91,6 +92,17 @@ inline bool jetMotor(const std::array<Num,MotorCount>& m) {
     return !m[Magneto] && m[Hp].value_or(0)==0 && m[Efficiency].value_or(0)==0 &&
            m[Manifold].value_or(1)==1;
 }
+std::vector<S> massModels();
+using MotorData=std::array<Num,MotorCount>;
+inline bool needsPropulsivePower(const MotorData& m) {
+    return m[Thrust] && (!m[Hp] || (*m[Hp]==0 && !m[Magneto] && *m[Thrust]>0));
+}
+inline Num enginePower(const MotorData& m,Num tas) {
+    if(!needsPropulsivePower(m)) return m[Hp];
+    if(!tas || *tas<0) return {};
+    // kgf × m/s -> watts -> mechanical horsepower. Keep raw hp for WEP detection.
+    return *m[Thrust]*9.80665*(*tas/3.6)/745.6998715822702;
+}
 struct Event {
     std::optional<WepSeed> seed;
     Ms t{};
@@ -108,7 +120,7 @@ struct Event {
 };
 Event decode(Ms t, bool indicators, const Json& data);
 struct Layout {
-    std::vector<int> order{Load,Fuel,Energy,Rate,Range,Wep,Boost,EngineRpm,EnginePower,PropEfficiency,Cooling,Flaps};
+    std::vector<int> order{Load,Fuel,Energy,Rate,Range,Wep,Boost,EngineRpm,EnginePower,PropEfficiency,Cooling,Flaps,ThrustWeight};
     bool horizontal=false, imperial=false, engines=false;
     int font=18, alpha=78, color=0;
     double x=-1, y=-1;
