@@ -77,6 +77,11 @@ Event decode(Ms t, bool indicators,const Json& d) {
             if(name.size()<=128 && name.find_first_of("\r\n\t")==S::npos && name.find('\0')==S::npos)
                 a.model=name;
         }
+        if(auto it=d.find("wep_seed");it!=d.end() && it->is_array() && it->size()==4) {
+            WepSeed seed{};
+            for(size_t i=0;i<seed.size();++i) seed[i]=number(it->at(i)).value_or(-1);
+            if(*std::min_element(seed.begin(),seed.end())>=0) a.seed=seed;
+        }
         if(auto it=d.find("white_limits_c");it!=d.end() && it->is_array() && it->size()==2) {
             auto main=number(it->at(0)),oil=number(it->at(1));
             if(main && oil && validLimits({int(*main),int(*oil)})) a.calibrated={int(*main),int(*oil)};
@@ -109,6 +114,7 @@ Event decode(Ms t, bool indicators,const Json& d) {
         if(head=="radiator" && suffix==", %") kind=Radiator;
         if((head=="oil radiator" || head=="oil_radiator") && suffix==", %") kind=OilRadiator;
         if(head=="manifold pressure" && suffix==", atm") kind=Manifold;
+        if(head=="thrust" && suffix==", kgs") kind=Thrust;
         if(head=="magneto" && suffix.empty()) kind=Magneto;
         if(kind<0) continue;
         int id=0;
@@ -120,8 +126,12 @@ Event decode(Ms t, bool indicators,const Json& d) {
     }
     // Some hangar aircraft publish valid telemetry with an empty preview
     // tank. Don't confuse an engine-off aircraft on an active map with it.
-    auto capacity=d.find("Mfuel0, kg");
-    a.parkedPreview=capacity!=d.end() && number(*capacity)>0 && a.values[Fuel]==0 &&
+    auto kg=[&](const char* key) {
+        auto it=d.find(key);
+        return it==d.end()?-1.:number(*it).value_or(-1.);
+    };
+    a.tanks={kg("Mfuel0, kg"),kg("Mfuel0 1, kg"),kg("Mfuel 1, kg"),kg("Mfuel 2, kg"),kg("Mfuel 3, kg")};
+    a.parkedPreview=a.tanks.mainCapacity>0 && a.values[Fuel]==0 &&
         a.values[IAS]==0 && a.values[TAS]==0 && !a.engines.empty() &&
         std::all_of(a.engines.begin(),a.engines.end(),[](const auto& entry) {
             auto& m=entry.second; return m[Rpm]==0 && m[Throttle]==0 && m[Hp].value_or(0)==0;
@@ -192,24 +202,39 @@ Num Estimates::endurance(Ms t,Num fuel) {
     return remaining;
 }
 void Flight::clear(Status s) {
-    v={}; engines.clear(); history={}; state=s;
+    v={}; tanks={}; engines.clear(); history={}; state=s;
+    if(inferred) { model.clear(); previousModel.clear(); inferred=false; }
     cooling.trends.clear(); cooling.insufficient=false;
-    wep.last=-1;
-    if(s==Status::Waiting) wep.left=wep.full;
+    if(s==Status::Waiting) wep.configure(previousModel);
+    else wep.interrupt();
 }
 void Flight::refreshWep(Ms now) {
-    v[Wep]=state==Status::Flying && !model.empty()?wep.remaining(now):Num{};
+    const bool active=state==Status::Flying && !model.empty();
+    v[Wep]=active?wep.remaining(now):Num{};
+    v[Boost]=active?wep.boostRemaining(now):Num{};
 }
 void Flight::push(const Event& a) {
     if(a.indicators) {
+        // /indicators can remain invalid for the entire test flight.
+        // Never let an empty response erase an ID supported by /state.
+        if((!a.ok() || a.model.empty()) && state==Status::Flying &&
+           (inferred || (tanks.mainCapacity==833 && tanks.capacity==1700 &&
+            (model=="me-262c-2b" || model=="me-262c-1a")))) {
+            inferred=true;
+            refreshWep(a.t);
+            return;
+        }
         const bool changed=a.ok()?model!=a.model:!model.empty();
+        const bool correcting=inferred && (a.model=="me-262c-1a" || a.model=="me-262c-2b");
+        inferred=false;
         model=a.ok()?a.model:S{};
         if(!model.empty() && previousModel!=model) {
-            if(!previousModel.empty()) clear(Status::Waiting);
+            if(!previousModel.empty() && !correcting) clear(Status::Waiting);
             previousModel=model;
             wep.configure(model);
+            if(a.seed) wep.restore(*a.seed);
             // /state and /indicators are polled independently.
-            if(state==Status::Flying) wep.update(lastState,engines,{},false);
+            if(state==Status::Flying) wep.update(lastState,engines,v[Fuel],{},false,tanks);
         }
         if(changed || cooling.calibrated!=a.calibrated) {
             if(changed) cooling.configure(model);
@@ -227,15 +252,32 @@ void Flight::push(const Event& a) {
     }
     bool refilled=v[Fuel] && a.values[Fuel] && *a.values[Fuel]>*v[Fuel];
     lastState=a.t; state=Status::Flying;
-    v=a.values; engines=a.engines;
-    wep.update(a.t,engines,v[Wep],refilled);
+    v=a.values; engines=a.engines; tanks=a.tanks;
+    if(model.empty() || inferred) {
+        // Both Me 262 C variants have 833 / 1700 kg tanks. Only the C-2b
+        // exceeds the C-1a's 9000 rpm limit in normal operation.
+        S id;
+        if(tanks.mainCapacity==833 && tanks.capacity==1700 && engines.count(1) && engines.count(2)) {
+            const auto rpm=std::max(engines.at(1)[Rpm],engines.at(2)[Rpm]);
+            if(model=="me-262c-1a") id=model;
+            else if(model=="me-262c-2b" || rpm>9000) id="me-262c-2b";
+            else id="me-262c";
+        }
+        if(id!=model) {
+            model=previousModel=id;
+            inferred=!id.empty();
+            wep.configure(id);
+            cooling.configure(id);
+        }
+    }
+    wep.update(a.t,engines,v[Fuel],v[Wep],refilled,tanks);
     refreshWep(a.t);
     history.apply(a.t,v);
     if(refilled) cooling.trends.clear();
     cooling.update(a.t,v,engines);
 }
 std::optional<Event> Flight::timeout(Ms now,bool indicators) const {
-    if(indicators?model.empty():state!=Status::Flying) return {};
+    if(indicators?(model.empty() || inferred):state!=Status::Flying) return {};
     const Ms deadline=(indicators?lastType:lastState)+staleMs;
     if(now<deadline) return {};
     Event e;
@@ -256,7 +298,7 @@ W Flight::value(int i,bool imperial,int engine) const {
         return L"主 "+part(v[Cooling])+L"  油 "+part(v[OilCooling]);
     }
     if(!v[i]) return L"—";
-    if(i==Range || i==Wep) return duration(Ms(std::round(*v[i]))*1000);
+    if(i==Range || i==Wep || i==Boost) return duration(Ms(std::round(*v[i]))*1000);
     auto n=*v[i]*(imperial?spec[i].factor:1.);
     return fixed(n,n==0?0:spec[i].decimals);
 }

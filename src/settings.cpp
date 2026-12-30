@@ -56,19 +56,19 @@ void App::designer(Canvas& c) {
     auto& l=layout();
     c.fill({25,140,387,396},panel,10);
     c.text({42,149,132,32},L"显示字段",16,white,0,true);
-    button(c,{243,149,71,30},L"精简",[this]{layout().order={Load,Fuel,Wep};layout().engines=false;changed();});
+    button(c,{243,149,71,30},L"精简",[this]{layout().order={Load,Fuel,Wep,Boost};layout().engines=false;changed();});
     button(c,{321,149,72,30},L"完整",[this]{layout().full();changed();});
     auto order=l.order;
     for(int i:displayFields) if(!l.has(i)) order.push_back(i);
     for(int n=0;n<int(order.size());n++) {
-        int i=order[n],y=183+n*26;bool on=l.has(i);
-        Box b{34,y,267,26};
+        int i=order[n],y=182+n*25;bool on=l.has(i);
+        Box b{34,y,267,25};
         if(b.has(mouseX,mouseY)) c.fill(b,sub,4);
         c.fill({44,y+6,15,15},on?mint:line,4);
         if(on) {c.path(47,y+13,51,y+17,bg,2);c.path(51,y+17,56,y+10,bg,2);}
         c.text({70,y,123,26},spec[i].label,14,on?white:gray);
-        W suffix=(i==Range || i==Wep)?L"分:秒":unit(i,l.imperial);
-        if(i>=Energy && i<=Wep) suffix=L"估算  "+suffix;
+        W suffix=(i==Range || i==Wep || i==Boost)?L"分:秒":unit(i,l.imperial);
+        if((i>=Energy && i<=Wep) || i==Boost) suffix=L"估算  "+suffix;
         if(i==Cooling) suffix=flight.cooling.linked()?L"油水联动 %":L"主散热 · 滑油 %";
         c.text({192,y,103,26},suffix,12,quiet,2);
         action(b,[this,i,on] {

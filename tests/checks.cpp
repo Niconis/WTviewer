@@ -291,6 +291,131 @@ static void checkCooling(const fs::path& temp) {
     TEST(contents(temp/"cool.csv")=="elapsed_ms,valid,\"efficiency 1, %\",\"recommended_radiator_pct\","
         "\"recommended_oil_radiator_pct\",\"flaps, %\"\n109900,1,87,70,,27\n110000,1,87,70,,27\n");
 }
+static void checkIndexedFuel(const fs::path& temp) {
+    // C-2b trial: /indicators returns valid:false, only the two main
+    // engines are exposed. Their manifold and efficiency are placeholders.
+    Flight f;
+    Timeline log;
+    Layout both; both.order={Wep,Boost};
+    const auto path=temp/"indexed.jsonl";
+    Recorder r; r.start(path,0,both);
+    for(int i=0;i<=10;++i) {
+        auto e=decode(1000*i,false,{{"valid",true},{"Mfuel0, kg",833},{"Mfuel, kg",417-i},
+            {"Mfuel0 1, kg",1700},{"Mfuel 1, kg",i<5?947-i*10:895},
+            {"throttle 1, %",110},{"RPM 1",i?9549:8700},{"power 1, hp",0},{"RPM 2",9549},
+            {"thrust 1, kgs",620},{"efficiency 1, %",0},{"manifold pressure 1, atm",1}});
+        auto invalid=decode(e.t+1,true,{{"valid",false}});
+        r.add(e); r.add(invalid); f.push(e); f.push(invalid);
+        TEST(f.model=="me-262c-2b" && f.inferred && !f.timeout(e.t+1000,true));
+        if(i>=5) TEST(f.value(Boost,false)==L"01:26" && f.v[Wep]==417-i);
+    }
+    r.stop(11000);
+    log.read(path); size_t cursor=0;
+    log.seek(f,cursor,8500); TEST(f.v[Wep]==409 && f.value(Boost,false)==L"01:26");
+    log.csv(temp/"dual.csv",8500,8700,both);
+    TEST(contents(temp/"dual.csv").find("8500,1,409,86.19")!=S::npos);
+    Layout boost; boost.order={Boost};
+    log.csv(temp/"only.csv",8500,8700,boost);
+    TEST(contents(temp/"only.csv").find("elapsed_ms,valid,\"boost_remaining_s\"\n8500,1,86.19")!=S::npos);
+    auto e=log.event(0); e.t=9000; e.tanks.mass=0; f.push(e);
+    TEST(f.v[Boost]==0 && f.model=="me-262c-2b");
+    e.t+=10; e.engines[2][Rpm]=8500; e.tanks.mass=1191; f.push(e);
+    TEST(f.value(Boost,false)==L"01:55" && f.model=="me-262c-2b");
+    f.push(plane(9100,"me-262c-1a"));
+    TEST(f.model=="me-262c-1a" && f.v[Boost]==1191./9 && !f.inferred);
+    f.push(decode(9200,false,{{"valid",false}}));
+    f={}; e.tanks.mainCapacity=2500; f.push(e); TEST(f.model.empty() && !f.v[Boost]);
+    std::atomic_bool cancel{true};
+    Timeline cancelled; cancelled.read(path,&cancel); TEST(cancelled.events.empty());
+}
+static void checkJetTimers(const fs::path& temp) {
+    Flight f;
+    f.push(plane(0,"AV_8B_PLUS_ITALY"));
+    f.push(throttle(0,110));
+    TEST(f.value(Wep,false)==L"01:35");
+    f.push(throttle(10000,100));
+    f.push(throttle(20000,110));
+    TEST(std::abs(*f.v[Wep]-(227/2.4-10))<1.e-6);
+    f.push(plane(21000,"harrier_frs1_early"));
+    f.push(throttle(21000,100));
+    TEST(f.value(Wep,false)==L"01:33");
+
+    // Main throttle is independent of both rocket channels. Positive thrust
+    // overrides zero RPM and a measured zero overrides an open throttle.
+    f.push(plane(22000,"me-262c-2b"));
+    f.push(throttle(22000,110));
+    TEST(!f.v[Boost]);
+    auto state=decode(23000,false,{{"valid",true},{"throttle 1, %",110},{"throttle 2, %",110},
+        {"throttle 3, %",100},{"thrust 3, kgs",1200},{"RPM 3",0},{"thrust 4, kgs",0},{"Mfuel, kg",800}});
+    f.push(state);
+    TEST(f.value(Boost,false)==L"02:44" && W(spec[Boost].code)==L"剩余助推");
+    state.t+=10000; state.engines[4][Thrust]=1200; f.push(state);
+    TEST(f.value(Boost,false)==L"02:39");
+    state.t+=5000; state.engines[3][Thrust]=state.engines[4][Thrust]=0; f.push(state);
+    state.t+=30000; f.push(state);
+    TEST(f.value(Boost,false)==L"02:34");
+    state.t+=100; state.values[Fuel]=810; f.push(state);
+    TEST(f.value(Boost,false)==L"02:44");
+
+    Layout l; l.order={Boost};
+    const auto data=row(state,l,0).at("data");
+    TEST(data.at("thrust 3, kgs")==0 && !data.contains("power 1, hp"));
+    Timeline log;
+    log.add(plane(0,"kitsuka"));
+    log.add(decode(0,false,{{"valid",true},{"thrust 3, kgs",500}}));
+    log.add(throttle(1000,0));
+    log.add(throttle(8000,0));
+    log.prepare();
+    size_t cursor=0;
+    log.seek(f,cursor,8000); TEST(f.v[Boost]==0);
+    log.seek(f,cursor,3000); TEST(f.value(Boost,false)==L"00:03");
+    auto mid=plane(3000,"kitsuka");
+    mid.seed=f.wep.snapshot(3000);
+    Flight copy;
+    copy.push(decode(3000,true,row(mid,l,0).at("data")));
+    copy.push(throttle(3000,0));
+    TEST(copy.v[Boost]==f.v[Boost]);
+    log.csv(temp/"jato.csv",3000,3100,l);
+    TEST(contents(temp/"jato.csv").find("3000,1,2.9322")!=S::npos);
+
+    f={}; f.push(plane(0,"mirage_3s_c70_switzerland"));
+    auto mixed=decode(0,false,{{"valid",true},{"thrust 2, kgs",1000},{"throttle 3, %",100}});
+    f.push(mixed); TEST(f.v[Boost]==15);
+    auto id=plane(10000,f.model);
+    id.seed=f.wep.snapshot(10000);
+    Timeline resumed;
+    resumed.add(decode(10000,true,row(id,l,0).at("data")));
+    mixed.t=10000; mixed.engines.erase(3); resumed.add(mixed);
+    mixed.t=16000; mixed.engines[2][Thrust]=0; resumed.add(mixed);
+    resumed.prepare();
+    resumed.seek(f,cursor,12000); TEST(f.v[Boost]==3);
+    resumed.seek(f,cursor,16000); TEST(f.v[Boost]==104);
+
+    l.order={Wep};
+    f={}; f.push(plane(0,"f_16c_block_50"));
+    for(int i=0;i<=5;i++) {
+        auto e=decode(1000*i,false,{{"valid",true},{"throttle 1, %",110},{"thrust 1, kgs",7000},{"Mfuel, kg",500-5*i}});
+        f.push(decode(e.t,false,row(e,l,0).at("data")));
+        if(i<4) TEST(!f.v[Wep]);
+    }
+    TEST(f.v[Wep]==95);
+    auto dry=throttle(6000,85,6000,470);
+    dry.engines[1][Hp]=0; dry.engines[1][Thrust]=2000; f.push(dry); TEST(f.v[Wep]==94);
+    dry.t+=1000; dry.values[Fuel]=510; f.push(dry); TEST(!f.v[Wep]);
+    f.push(plane(7100,"p-51d-30"));
+    for(int i=0;i<7;++i) {
+        auto prop=throttle(7100+1000*i,110,2400,100-i);
+        prop.engines[1][Thrust]=420;
+        prop.engines[1][Efficiency]=80;
+        TEST(!row(prop,l,0).at("data").contains("thrust 1, kgs"));
+        f.push(prop);
+        TEST(!f.v[Wep]);
+    }
+    f.push(plane(14000,"me-163b"));
+    f.push(throttle(14000,100,0,450)); TEST(f.v[Wep]==100);
+    f.push(plane(15000,"me-262c-2b_other"));
+    f.push(state); TEST(!f.v[Wep]);
+}
 static void checkPowerAndWep(const fs::path& temp) {
     Flight f;
     f.push(throttle(0,110));
@@ -527,6 +652,8 @@ int main(int argc,char** argv) try {
         for(int i=0;i<5;i++) writeSample(fs::path(argv[2])/("demo"+std::to_string(i)+".jsonl"),example(i));
     } else {
         checkPowerAndWep(temp);
+        checkJetTimers(temp);
+        checkIndexedFuel(temp);
         checkFuel();
         checkJournal(temp);
         checkCooling(temp);
@@ -595,25 +722,30 @@ int main(int argc,char** argv) try {
         TEST(back.common.order==profiles.common.order && back.common.x==.4 && back.common.y==.7 && back.common.alpha==0);
         TEST(back.get("sample-01").engines && !back.get("unknown").engines);
         auto legacy=Json::parse(contents(file));
+        legacy["version"]=4;
+        legacy["common"]["fields"]={8,7,9,10,11,13,14,15,16};
+        std::ofstream(file)<<legacy; back.load(file);
+        TEST(back.common.order==std::vector<int>({8,7,9,10,11,Boost,13,14,15,16}));
+        legacy["common"]["fields"]=profiles.common.order;
         legacy["version"]=3;
         legacy["muted"]=true; legacy["common"]["sound"]=true;
         legacy["common"]["rules"]={{{"enabled",true},{"limit",100}}};
         std::ofstream(file)<<legacy; back.load(file);
-        TEST(back.common.order==profiles.common.order && back.white==profiles.white && back.common.alpha==0);
+        TEST(back.common.order==std::vector<int>({Rate,Fuel,EngineRpm,Wep,Boost}) && back.white==profiles.white && back.common.alpha==0);
         back.save(file);
         TEST(contents(file).find("rules")==S::npos && !Json::parse(contents(file)).contains("muted"));
         legacy["version"]=1;
         legacy.erase("white_limits_c");
         legacy["common"]["fields"]={9,7,3,4,6,8,10,11,12};
         std::ofstream(file)<<legacy; back.load(file);
-        TEST(back.common.order==std::vector<int>({9,7,3,4,6,8,10,11,12,13,14,15,16}) && back.common.alpha==0);
-        back.common.order.resize(9); back.save(file); back.load(file);
+        TEST(back.common.order==std::vector<int>({9,7,3,4,6,8,10,11,Boost,12,13,14,15,16}) && back.common.alpha==0);
+        back.common.order.resize(10); back.save(file); back.load(file);
         TEST(back.common.order.back()==EngineRpm && !back.common.has(EnginePower));
         legacy["version"]=2;
         legacy["common"]["fields"]={3,4,6,7,8,9,10,11,13};
         std::ofstream(file)<<legacy; back.load(file);
-        TEST(back.common.order==std::vector<int>({3,4,6,7,8,9,10,11,13,14,15,16}) && back.common.alpha==0);
-        back.common.order.resize(9); back.save(file); back.load(file);
+        TEST(back.common.order==std::vector<int>({3,4,6,7,8,9,10,11,Boost,13,14,15,16}) && back.common.alpha==0);
+        back.common.order.resize(10); back.save(file); back.load(file);
         TEST(!back.common.has(Cooling) && !back.common.has(EngineRpm) && back.common.has(EnginePower));
         std::ofstream(file)<<"broken"; bool caught=false;
         try { back.load(file); } catch(...) { caught=true; }

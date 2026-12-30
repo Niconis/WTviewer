@@ -22,12 +22,14 @@ Layout unpack(const Json& j,int version) {
         return std::find(std::begin(displayFields),std::end(displayFields),i)==std::end(displayFields);
     }),l.order.end());
     if(oldDefault || l.order.empty()) l.order=Layout{}.order;
-    if(oldFull) l.order.insert(l.order.end(),{Wep,EngineRpm,EnginePower,PropEfficiency,Cooling,Flaps});
+    if(oldFull) l.order.insert(l.order.end(),{Wep,Boost,EngineRpm,EnginePower,PropEfficiency,Cooling,Flaps});
     // Upgrade v1.1 layouts once. A later explicit choice to hide hp must stick.
     if(version==1 && l.has(EngineRpm) && !l.has(EnginePower))
         l.order.insert(std::next(std::find(l.order.begin(),l.order.end(),EngineRpm)),EnginePower);
     if(version<3 && l.has(EnginePower))
         for(int field:{PropEfficiency,Cooling,Flaps}) if(!l.has(field)) l.order.push_back(field);
+    if(version<5 && l.has(Wep) && !l.has(Boost))
+        l.order.insert(std::next(std::find(l.order.begin(),l.order.end(),Wep)),Boost);
     l.horizontal=j.at("horizontal"); l.imperial=j.at("imperial");
     l.engines=j.at("engines");
     l.font=j.at("font"); l.alpha=j.at("opacity"); l.color=j.at("color");
@@ -40,7 +42,7 @@ Json loadJson(const fs::path& file) {
     require(fs::file_size(file)<4194304);
     std::ifstream in(file);
     auto j=Json::parse(in);
-    require(j.at("version")==1 || j.at("version")==2 || j.at("version")==3 || j.at("version")==4);
+    require(j.at("version")==1 || j.at("version")==2 || j.at("version")==3 || j.at("version")==4 || j.at("version")==5);
     return j;
 }
 void writeJson(const fs::path& file,const Json& j) {
@@ -52,27 +54,37 @@ void writeJson(const fs::path& file,const Json& j) {
 }
 S engineKey(int id,int m) {
     static const S names[]={"throttle ","RPM ","oil temp ","water temp ","power ","efficiency ",
-                            "radiator ","oil radiator ","manifold pressure ","magneto "};
-    static const S suffix[]={", %","",", C",", C",", hp",", %",", %",", %",", atm",""};
+                            "radiator ","oil radiator ","manifold pressure ","magneto ","thrust "};
+    static const S suffix[]={", %","",", C",", C",", hp",", %",", %",", %",", atm","",", kgs"};
     static_assert(std::size(names)==MotorCount && std::size(suffix)==MotorCount);
     return names[m]+std::to_string(id)+suffix[m];
 }
 void rawFields(Json& d,const Event& a,const Layout& l) {
-    const bool wep=l.has(Wep),rpm=l.has(EngineRpm),power=l.has(EnginePower);
+    const bool wep=l.has(Wep),timers=wep || l.has(Boost),rpm=l.has(EngineRpm),power=l.has(EnginePower);
     const bool cool=l.has(Cooling),eff=l.has(PropEfficiency);
     // The full preset still records the overview and replay chart series.
     const bool full=l.engines && l.order.size()==std::size(displayFields);
     for(int i=0;i<Energy;i++) {
         bool chosen=full || l.has(i) || ((i==Alt || i==TAS) && (l.has(Energy) || l.has(Rate))) ||
-            (i==Fuel && (l.has(Range) || wep)) || (cool && (i==IAS || i==Alt));
+            (i==Fuel && (l.has(Range) || timers)) || (cool && (i==IAS || i==Alt));
         if(chosen && a.values[i]) d[spec[i].key]=*a.values[i];
     }
     if(l.has(Flaps) && a.values[Flaps]) d[spec[Flaps].key]=*a.values[Flaps];
+    if(timers && a.tanks.capacity>=0) {
+        if(a.tanks.mainCapacity>=0) d["Mfuel0, kg"]=a.tanks.mainCapacity;
+        d["Mfuel0 1, kg"]=a.tanks.capacity;
+    }
+    if(l.has(Boost)) {
+        if(a.tanks.mass>=0) d["Mfuel 1, kg"]=a.tanks.mass;
+        if(a.tanks.second>=0) d["Mfuel 2, kg"]=a.tanks.second;
+        if(a.tanks.third>=0) d["Mfuel 3, kg"]=a.tanks.third;
+    }
     // A recording can start after some of the injection supply has been used.
     if(wep && a.values[Wep]) d[spec[Wep].key]=*a.values[Wep];
     for(auto& [id,motor]:a.engines) for(int m=0;m<MotorCount;m++) {
-        bool chosen=(l.engines && m<=Hp) || (m==Rpm && (wep || rpm)) || (m==Throttle && wep) ||
-                    (m==Hp && power) || (m==Efficiency && eff) || (cool && m!=Efficiency);
+        bool chosen=(l.engines && m<=Hp) || (m==Rpm && (timers || rpm)) || (m==Throttle && timers) ||
+                    (m==Hp && power) || (m==Efficiency && eff) || (cool && m!=Efficiency && m!=Thrust) ||
+                    (timers && m==Thrust && jetMotor(motor));
         if(chosen && motor[m]) d[engineKey(id,m)]=*motor[m];
     }
 }
@@ -80,7 +92,7 @@ void rawFields(Json& d,const Event& a,const Layout& l) {
 void Profiles::save(const fs::path& path) const {
     Json list=Json::object();
     for(auto& [key,l]:models) list[key]=pack(l);
-    writeJson(path,{{"version",4},{"visible",visible},{"common",pack(common)},{"models",list},
+    writeJson(path,{{"version",5},{"visible",visible},{"common",pack(common)},{"models",list},
                     {"white_limits_c",white}});
 }
 void Profiles::load(const fs::path& path) {
@@ -104,7 +116,7 @@ void Profiles::load(const fs::path& path) {
     }
     *this=std::move(next);
 }
-void saveLayout(const fs::path& p,const Layout& l) { writeJson(p,{{"version",4},{"layout",pack(l)}}); }
+void saveLayout(const fs::path& p,const Layout& l) { writeJson(p,{{"version",5},{"layout",pack(l)}}); }
 Layout loadLayout(const fs::path& p) {
     auto j=loadJson(p);
     return unpack(j.at("layout"),j.at("version"));
@@ -121,6 +133,7 @@ Json row(const Event& a,const Layout& l,Ms base) {
     if(a.ok()) {
         if(a.indicators) {
             d["type"]=a.model;
+            if((l.has(Wep) || l.has(Boost)) && a.seed) d["wep_seed"]=*a.seed;
             if(l.has(Cooling) && validLimits(a.calibrated)) d["white_limits_c"]=a.calibrated;
         }
         else rawFields(d,a,l);
@@ -148,12 +161,12 @@ void Recorder::stop(Ms now) {
 void Timeline::add(const Event& e) {
     unsigned payload=0;
     if(e.ok() && e.indicators) {
-        if(types.empty() || types.back().model!=e.model || types.back().calibrated!=e.calibrated)
-            types.push_back({e.model,e.calibrated});
+        if(types.empty() || types.back().model!=e.model || types.back().calibrated!=e.calibrated || types.back().seed!=e.seed)
+            types.push_back({e.model,e.calibrated,e.seed});
         payload=unsigned(types.size()-1);
     } else if(e.ok()) {
         payload=unsigned(states.size());
-        State state{};
+        State state{}; state.tanks=e.tanks;
         for(int i=0;i<Energy;i++) state.raw[i]=packed(e.values[i]);
         state.wep=packed(e.values[Wep]); state.flaps=packed(e.values[Flaps]);
         state.begin=unsigned(motors.size());
@@ -174,9 +187,10 @@ Event Timeline::event(size_t i) const {
     if(!result.ok()) return result;
     if(index.indicators) {
         const auto& type=types[index.payload];
-        result.model=type.model; result.calibrated=type.calibrated;
+        result.seed=type.seed; result.model=type.model; result.calibrated=type.calibrated;
     } else {
         const auto& state=states[index.payload];
+        result.tanks=state.tanks;
         for(int k=0;k<Energy;k++) result.values[k]=unpacked(state.raw[k]);
         result.values[Wep]=unpacked(state.wep); result.values[Flaps]=unpacked(state.flaps);
         for(unsigned j=state.begin;j<state.end;j++) {
@@ -186,12 +200,13 @@ Event Timeline::event(size_t i) const {
     }
     return result;
 }
-void Timeline::read(const fs::path& file) {
+void Timeline::read(const fs::path& file,const std::atomic_bool* cancel) {
     *this={};
     std::ifstream in(file,std::ios::binary);
     require(in.good());
     S line;
     while(std::getline(in,line)) {
+        if(cancel && cancel->load()) return;
         if(line.empty() || line=="\r") continue;
         auto j=Json::parse(line,nullptr,false);
         if(j.is_discarded() || !j.is_object()) {
@@ -218,9 +233,10 @@ void Timeline::read(const fs::path& file) {
         require(events.size()<=1500000);
     }
     require(!events.empty() && !in.bad());
-    prepare();
+    prepare(cancel);
 }
-void Timeline::prepare() {
+void Timeline::prepare(const std::atomic_bool* cancel) {
+    if(cancel && cancel->load()) return;
     auto earlier=[](const Index& a,const Index& b){return a.t<b.t;};
     if(!std::is_sorted(events.begin(),events.end(),earlier))
         std::stable_sort(events.begin(),events.end(),earlier);
@@ -229,6 +245,7 @@ void Timeline::prepare() {
     checkpoints.reserve(events.size()/checkpointStep+1);
     Flight f;
     for(size_t i=0;i<events.size();++i) {
+        if(cancel && cancel->load()) return;
         if(i%checkpointStep==0) checkpoints.push_back(f);
         auto e=event(i);
         end=std::max(end,e.t);
@@ -302,11 +319,12 @@ void Timeline::csv(const fs::path& path,Ms start,Ms stop,const Layout& l) const 
     for(;cursor<events.size() && events[cursor].t<=stop;cursor++) {
         auto a=event(cursor);
         const auto before=f.state;
-        const bool hadWep=f.v[Wep].has_value();
+        const bool hadWep=f.v[Wep].has_value(),hadBoost=f.v[Boost].has_value();
         auto previous=std::make_pair(f.v[Cooling],f.v[OilCooling]);
         f.push(a);
         // A deduplicated log can receive the aircraft ID after its only state.
         if(!a.indicators || before!=f.state || (wep && hadWep!=f.v[Wep].has_value()) ||
+           (l.has(Boost) && hadBoost!=f.v[Boost].has_value()) ||
            (cool && previous!=std::make_pair(f.v[Cooling],f.v[OilCooling]))) emit(a.t);
     }
     out.close();

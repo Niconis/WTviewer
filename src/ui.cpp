@@ -163,11 +163,12 @@ void App::estimates(Canvas& c,bool imperial) {
         return;
     }
     c.text({578,270,170,26},L"飞行估算",16,white,0,true);
-    for(int i=Energy;i<=Wep;i++) {
-        int y=296+27*(i-Energy);
-        c.text({578,y,103,27},spec[i].label,14,gray);
-        c.text({681,y,117,27},flight.value(i,imperial),18,mint,2,true,true);
-        c.text({805,y,65,27},unit(i,imperial),12,gray);
+    int y=295;
+    for(int i:{Energy,Rate,Range,Wep,Boost}) {
+        c.text({578,y,103,22},spec[i].label,14,gray);
+        c.text({681,y,117,22},flight.value(i,imperial),17,mint,2,true,true);
+        c.text({805,y,65,22},unit(i,imperial),12,gray);
+        y+=22;
     }
     c.fill({578,407,276,1},line);
     c.text({578,411,76,30},L"推荐散热",14,gray);

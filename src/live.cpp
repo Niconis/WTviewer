@@ -21,15 +21,17 @@ Live::Live() {
         for(size_t i=0;i<threads.size();++i) threads[i]=std::thread(&Live::worker,this,i==4?2:i%2);
     }
     catch(...) {
-        { std::lock_guard lock(mutex); done=true; }
-        wake.notify_all();
+        stop();
         for(auto& t:threads) if(t.joinable()) t.join();
         throw;
     }
 }
-Live::~Live() {
+void Live::stop() {
     { std::lock_guard lock(mutex); done=true; }
     wake.notify_all();
+}
+Live::~Live() {
+    stop();
     for(auto& t:threads) t.join();
 }
 void Live::enable(bool active) {
@@ -61,13 +63,14 @@ void Live::worker(size_t channel) {
         lock.unlock();
         Event a;
         try {
-            a=client.poll(channel);
+            a=client.poll(channel,done);
         } catch(...) {
             a=responseEvent(channel,ticks(),0,ERROR_GEN_FAILURE,{});
         }
         a.fallback=fallback;
         const auto normal=start+std::chrono::milliseconds(endpoints[channel].intervalMs);
         lock.lock();
+        if(done) return;
         if(version!=epoch || !schedule.finish(serial,receivedData(a.health),normal,Clock::now())) continue;
         if(pending.size()>=600) pending.erase(pending.begin(),pending.begin()+2);
         pending.push_back(std::move(a));

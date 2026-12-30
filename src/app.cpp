@@ -39,7 +39,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
             case WM_LBUTTONUP:ReleaseCapture();return 0;
             case WM_CAPTURECHANGED:if(a.draggingHud) {a.draggingHud=false; a.save();} return 0;
             case WM_RBUTTONUP:if(!a.locked) a.toggleEdit(); return 0;
-            case WM_CLOSE:a.toggleHud();return 0;
+            case WM_CLOSE:PostMessageW(a.main,WM_CLOSE,0,0);return 0;
             }
             return DefWindowProcW(h,msg,w,l);
         }
@@ -90,10 +90,13 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
             if(w==VK_F1) a.openSettings(PreferencesPage::Diagnostics);
             InvalidateRect(h,nullptr,FALSE);return 0;
         case WM_CLOSE:
+            if(a.closing.exchange(true)) return 0;
+            KillTimer(h,1);
+            a.live.stop();
             if(a.recorder.on()) a.recording();
-            KillTimer(h,1); a.save(); UnregisterHotKey(h,1);
+            a.save(); UnregisterHotKey(h,1);
             DestroyWindow(a.hud); DestroyWindow(h);return 0;
-        case WM_DESTROY:PostQuitMessage(0);return 0;
+        case WM_DESTROY:a.closing=true; a.live.stop(); PostQuitMessage(0);return 0;
         }
     } catch(const std::exception&) { a.report(L"操作失败，请检查文件、目录权限或可用内存"); }
     return DefWindowProcW(h,msg,w,l);
@@ -335,7 +338,7 @@ void App::selectLog() {
     auto path=dialog(false,L"飞行日志",L"jsonl",{},dir);
     if(path.empty()) return;
     opening=path;
-    loading=std::async(std::launch::async,[path]{Timeline s;s.read(path);return s;});
+    loading=std::async(std::launch::async,[this,path]{Timeline s;s.read(path,&closing);return s;});
     report(L"正在读取日志…",60000);
 }
 void App::exportCsv() {
@@ -366,12 +369,15 @@ void App::recording() {
             auto dir=home/L"recordings"; fs::create_directories(dir);
             recordPath=dir/("flight_"+stamp()+".jsonl"); recordStart=ticks();
             recorder.start(recordPath,recordStart,layout());
-            Event type; type.indicators=true;type.model=flight.model;type.t=recordStart;
+            Event type; type.indicators=true;type.model=flight.model=="me-262c"?S{}:flight.model;type.t=recordStart;
             type.calibrated=flight.cooling.calibrated;
+            type.seed=flight.wep.snapshot(recordStart);
             type.health=type.model.empty()?Health::inactive:Health::online;
             recorder.add(type);
             Event state; state.t=recordStart; state.values=flight.v; state.engines=flight.engines;
-            if(state.values[Wep]) state.values[Wep]=flight.wep.remaining(recordStart);
+            state.tanks=flight.tanks;
+            if(type.seed) state.values[Wep].reset();
+            else if(state.values[Wep]) state.values[Wep]=flight.wep.remaining(recordStart);
             state.health=flight.state==Status::Flying?Health::online:Health::inactive;
             recorder.add(state);
             report(L"已开始录制，字段以开始时的布局为准");
@@ -401,13 +407,13 @@ void App::tick() {
     } else if(!paused) {
         time=std::min(tape.end,time+Ms(double(now-lastTick)*speeds[speedIndex]));
         auto before=cursor;
-        auto beforeWep=flight.v[Wep];
+        auto beforeWep=flight.v[Wep],beforeBoost=flight.v[Boost];
         S previous=flight.model;
         tape.advance(flight,cursor,time,[&](const Event& e) {
             if(e.indicators && previous!=flight.model) { previous=flight.model; enginePage=0; }
         });
         if(time>=tape.end) paused=true;
-        refresh=before!=cursor || beforeWep!=flight.v[Wep];
+        refresh=before!=cursor || beforeWep!=flight.v[Wep] || beforeBoost!=flight.v[Boost];
     }
     lastTick=now;
     if(now-lastScan>=250) {updateAnchor(); lastScan=now;}

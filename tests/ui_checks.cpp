@@ -6,6 +6,7 @@ static int tests=0;
 #define TEST(x) do{ if(!(x)) throw std::runtime_error("failed line " + std::to_string(__LINE__)+": " #x); ++tests; }while(false)
 
 static BYTE alpha(const Buffer& buffer,int x,int y) {
+    if(x<0 || y<0 || x>=buffer.width || y>=buffer.height) throw std::runtime_error("HUD probe outside bitmap");
     return static_cast<const BYTE*>(buffer.pixels)[4*(y*buffer.width+x)+3];
 }
 static void savePreview(Buffer& buffer,const fs::path& path) {
@@ -102,22 +103,28 @@ static void check(const fs::path& previews) {
         throw std::runtime_error("Missing control");
     };
     click(270,160);
-    TEST(l.order==std::vector<int>({Load,Fuel,Wep}) && !l.engines);
+    TEST(l.order==std::vector<int>({Load,Fuel,Wep,Boost}) && !l.engines);
     click(341,161);
     TEST(l.order==std::vector<int>(std::begin(displayFields),std::end(displayFields)) && l.engines);
-    auto rowY=[](int n) {return 196+n*26;};
-    click(100,rowY(9));
+    auto rowY=[](int n) {return 194+n*25;};
+    click(100,rowY(10));
     TEST(l.has(EngineRpm) && !l.has(EnginePower));
-    click(100,rowY(12)); click(339,rowY(12));
-    TEST(l.order[11]==EnginePower && l.order.back()==Flaps);
+    click(100,rowY(13)); click(339,rowY(13));
+    TEST(l.order[12]==EnginePower && l.order.back()==Flaps);
     click(100,rowY(8));
+    TEST(l.has(Wep) && !l.has(Boost));
+    click(341,161);
+    click(100,rowY(7));
+    TEST(!l.has(Wep) && l.has(Boost));
+    click(341,161);
+    click(100,rowY(9));
     TEST(!l.has(EngineRpm) && l.has(EnginePower));
-    for(int field:{PropEfficiency,Cooling,Flaps}) {
+    for(int field:{Boost,PropEfficiency,Cooling,Flaps}) {
         click(341,161);
         int index=int(std::find(l.order.begin(),l.order.end(),field)-l.order.begin());
         click(100,rowY(index)); TEST(!l.has(field));
-        click(100,rowY(12)); TEST(l.order.back()==field);
-        click(339,rowY(12)); TEST(l.order[11]==field);
+        click(100,rowY(13)); TEST(l.order.back()==field);
+        click(339,rowY(13)); TEST(l.order[12]==field);
     }
     click(341,161); click(800,293);
     TEST(!l.engines && l.has(EngineRpm) && l.has(EnginePower));
@@ -133,10 +140,11 @@ static void check(const fs::path& previews) {
     for(int j=0;j<int(l.order.size());++j) {
         bool label=false,value=false;
         const int top=l.font+16+j*(l.font+9);
-        for(int y=top;y<top+l.font+9;++y) for(int x=0;x<size.width;++x) {
+        for(int y=int(top*size.scale);y<int((top+l.font+9)*size.scale);++y)
+        for(int x=0;x<a.hudBuffer.width;++x) {
             if(alpha(a.hudBuffer,x,y)==0) continue;
-            if(x<size.labelWidth+12) label=true;
-            else if(x<size.width-size.unitWidth-10) value=true;
+            if(x<(size.labelWidth+12)*size.scale) label=true;
+            else if(x<(size.width-size.unitWidth-10)*size.scale) value=true;
         }
         TEST(label && value);
     }

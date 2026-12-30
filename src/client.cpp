@@ -3,10 +3,10 @@
 namespace wt {
 // Each worker owns its connection and contacts only the game's local port.
 // Decode each reply once and retain only the viewer's telemetry fields.
-DWORD LocalClient::get(size_t channel,DWORD& status,S& body) {
+DWORD LocalClient::get(size_t channel,DWORD& status,S& body,const std::atomic_bool& stop) {
     if(!session) {
-        session.reset(WinHttpOpen(L"WTviewer/1.5",WINHTTP_ACCESS_TYPE_NO_PROXY,nullptr,nullptr,0));
-        if(!session || !WinHttpSetTimeouts(session.get(),500,700,1000,1500)) return GetLastError();
+        session.reset(WinHttpOpen(L"WTviewer/1.7",WINHTTP_ACCESS_TYPE_NO_PROXY,nullptr,nullptr,0));
+        if(!session || !WinHttpSetTimeouts(session.get(),350,500,500,600)) return GetLastError();
     }
     if(!connection) {
         connection.reset(WinHttpConnect(session.get(),L"127.0.0.1",8111,0));
@@ -18,13 +18,16 @@ DWORD LocalClient::get(size_t channel,DWORD& status,S& body) {
     DWORD disable=WINHTTP_DISABLE_REDIRECTS|WINHTTP_DISABLE_AUTHENTICATION|WINHTTP_DISABLE_COOKIES;
     DWORD size=sizeof(status);
     if(!request || !WinHttpSetOption(request.get(),WINHTTP_OPTION_DISABLE_FEATURE,&disable,sizeof(disable)) ||
-       !WinHttpSendRequest(request.get(),nullptr,0,nullptr,0,0,0) || !WinHttpReceiveResponse(request.get(),nullptr) ||
+       !WinHttpSendRequest(request.get(),nullptr,0,nullptr,0,0,0)) return GetLastError();
+    if(stop) return ERROR_OPERATION_ABORTED;
+    if(!WinHttpReceiveResponse(request.get(),nullptr) ||
        !WinHttpQueryHeaders(request.get(),WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,
             nullptr,&status,&size,nullptr)) return GetLastError();
     if(status!=200) return 0;
     const auto deadline=ticks()+3000;
     char buffer[8192];
     for(;;) {
+        if(stop) return ERROR_OPERATION_ABORTED;
         DWORD bytes=0;
         if(!WinHttpReadData(request.get(),buffer,sizeof(buffer),&bytes)) return GetLastError();
         if(!bytes) return 0;
@@ -44,11 +47,11 @@ Event responseEvent(size_t channel,Ms t,DWORD status,DWORD error,const S& body) 
     e.indicators=channel==1; e.mapInfo=channel==2;
     return e;
 }
-Event LocalClient::poll(size_t channel) {
+Event LocalClient::poll(size_t channel,const std::atomic_bool& stop) {
     DWORD status=0;
     S body;
     const auto start=ticks();
-    const auto error=get(channel,status,body);
+    const auto error=get(channel,status,body,stop);
     const auto arrived=ticks();
     if(error) {connection.reset();session.reset();}
     Event e=responseEvent(channel,arrived,status,error,body);

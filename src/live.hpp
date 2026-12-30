@@ -12,9 +12,9 @@ class LocalClient {
     struct CloseHttp { void operator()(void* h) const {WinHttpCloseHandle(h);} };
     using Handle=std::unique_ptr<void,CloseHttp>;
     Handle session,connection;
-    DWORD get(size_t channel,DWORD& status,S& body);
+    DWORD get(size_t channel,DWORD& status,S& body,const std::atomic_bool& stop);
 public:
-    Event poll(size_t channel);
+    Event poll(size_t channel,const std::atomic_bool& stop);
 };
 inline constexpr int fallbackMs=350;
 // A short initial retry, then back off when the game is unavailable.
@@ -34,7 +34,8 @@ struct PollSchedule {
 class Live {
     std::mutex mutex;
     std::condition_variable wake;
-    bool enabled=false, done=false;
+    bool enabled=false;
+    std::atomic_bool done{false};
     unsigned epoch=0;
     std::vector<Event> pending;
     std::array<PollSchedule,3> schedules{};
@@ -43,6 +44,7 @@ class Live {
 public:
     Live();
     ~Live();
+    void stop();
     void enable(bool active);
     std::vector<Event> take();
 };

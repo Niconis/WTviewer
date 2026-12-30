@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <array>
+#include <atomic>
 #include <limits>
 #include <chrono>
 #include <nlohmann/json.hpp>
@@ -36,9 +37,9 @@ S stamp();
 // Field numbers are persisted in v1 profiles. Raw telemetry stays available to
 // the overview, charts and estimators even when it isn't a selectable HUD item.
 enum Field { IAS, Alt, Climb, Load, Fuel, TAS, Mach, AoA, Energy, Rate, Range, Wep, EngineRpm, EnginePower,
-             PropEfficiency, Cooling, Flaps, OilCooling, Count };
-inline constexpr int displayFields[]={Load,Fuel,Mach,AoA,Energy,Rate,Range,Wep,EngineRpm,EnginePower,PropEfficiency,Cooling,Flaps};
-enum Motor { Throttle, Rpm, Oil, Water, Hp, Efficiency, Radiator, OilRadiator, Manifold, Magneto, MotorCount };
+             PropEfficiency, Cooling, Flaps, OilCooling, Boost, Count };
+inline constexpr int displayFields[]={Load,Fuel,Mach,AoA,Energy,Rate,Range,Wep,Boost,EngineRpm,EnginePower,PropEfficiency,Cooling,Flaps};
+enum Motor { Throttle, Rpm, Oil, Water, Hp, Efficiency, Radiator, OilRadiator, Manifold, Magneto, Thrust, MotorCount };
 inline constexpr Motor motorFor(int field) {
     return field==EngineRpm?Rpm:field==EnginePower?Hp:field==PropEfficiency?Efficiency:MotorCount;
 }
@@ -66,7 +67,8 @@ inline constexpr Spec spec[] = {
     {"efficiency, %", L"桨效", L"桨效", L"%", L"%", 1, 0},
     {"recommended_radiator_pct", L"推荐散热", L"推荐散热", L"", L"", 1, 0},
     {"flaps, %", L"襟翼", L"襟翼", L"%", L"%", 1, 0},
-    {"recommended_oil_radiator_pct", L"滑油散热器", L"滑油散热器", L"%", L"%", 1, 0}
+    {"recommended_oil_radiator_pct", L"滑油散热器", L"滑油散热器", L"%", L"%", 1, 0},
+    {"boost_remaining_s", L"剩余助推", L"剩余助推", L"", L"", 1, 0}
 };
 static_assert(std::size(spec) == Count);
 using Values = std::array<Num, Count>;
@@ -75,13 +77,27 @@ using WhiteLimits=std::array<int,2>; // main, oil in Celsius. Zero pair uses the
 inline bool validLimits(const WhiteLimits& a) {
     return a[0]>=30 && a[0]<=450 && a[1]>=30 && a[1]<=250;
 }
+// Initial reserves for a manual recording with rocket boosters.
+using WepSeed=std::array<double,4>; // injection, rocket, JATO (seconds), jet flow (kg/s)
+// /state reports extra fuel systems separately from the main fuel mass.
+// Negative values denote absent readings. Zero is an exhausted tank.
+struct Tanks {
+    double mainCapacity=-1, capacity=-1, mass=-1, second=-1, third=-1;
+};
+inline bool jetMotor(const std::array<Num,MotorCount>& m) {
+    // Jets also publish placeholder hp, efficiency and manifold pressure.
+    return !m[Magneto] && m[Hp].value_or(0)==0 && m[Efficiency].value_or(0)==0 &&
+           m[Manifold].value_or(1)==1;
+}
 struct Event {
+    std::optional<WepSeed> seed;
     Ms t{};
     bool indicators{};
     Health health = Health::waiting;
     S model;
     WhiteLimits calibrated{};
     Values values{};
+    Tanks tanks;
     Engines engines;
     DWORD status{}, error{};
     Ms request{};
@@ -90,7 +106,7 @@ struct Event {
 };
 Event decode(Ms t, bool indicators, const Json& data);
 struct Layout {
-    std::vector<int> order{Load,Fuel,Energy,Rate,Range,Wep,EngineRpm,EnginePower,PropEfficiency,Cooling,Flaps};
+    std::vector<int> order{Load,Fuel,Energy,Rate,Range,Wep,Boost,EngineRpm,EnginePower,PropEfficiency,Cooling,Flaps};
     bool horizontal=false, imperial=false, engines=false;
     int font=18, alpha=78, color=0;
     double x=-1, y=-1;
@@ -124,12 +140,32 @@ struct Estimates {
     Num endurance(Ms t,Num fuel);
 };
 struct WepTimer {
-    double full=0, left=0, burn=0;
-    int engineCount=1;
-    Ms last=-1;
+    struct Reserve {
+        double full=0, left=0, burn=0;
+        int first=1, count=1;
+        bool oneShot=false;
+        Ms last=-1;
+        Num remaining(Ms t) const;
+        void update(Ms t,const Engines& engines);
+    };
+    Reserve injection,rocket,jato;
+    struct FuelRate {
+        Ms start=-1, last=-1;
+        double initial=0, previous=0, rate=0, throttle=0;
+        int drops=0;
+        Num seconds;
+        void update(Ms t,Num fuel,const Engines& engines,Num recorded);
+    } jet;
+    double rocketFlow=0;
+    bool fuelJet=false;
+    double boosterFlow=0;
     void configure(const S& model);
-    void update(Ms t,const Engines& engines,Num recorded,bool refilled);
+    void interrupt();
+    std::optional<WepSeed> snapshot(Ms t) const;
+    void restore(const WepSeed& seed);
+    void update(Ms t,const Engines& engines,Num fuel,Num recorded,bool refilled,const Tanks& tanks);
     Num remaining(Ms t) const;
+    Num boostRemaining(Ms t) const;
 };
 struct ThermalModel;
 struct CoolingGuide {
@@ -156,7 +192,9 @@ enum class Status { Offline, Waiting, Flying, Lost, Hangar };
 inline constexpr Ms staleMs=1000;
 struct Flight {
     S model, previousModel;
+    bool inferred=false;
     Values v{};
+    Tanks tanks;
     Engines engines;
     Status state=Status::Offline;
     Ms lastState=-1, lastType=-1;
@@ -195,8 +233,8 @@ struct Timeline {
     // Store the timestamp index separately. Indicators only need a reference
     // to the aircraft, not a blank array of readings and an empty engine map.
     struct Index { Ms t; unsigned payload; Health health; bool indicators; };
-    struct Identity { S model; WhiteLimits calibrated; };
-    struct State { double raw[Energy],wep,flaps; unsigned begin,end; };
+    struct Identity { S model; WhiteLimits calibrated; std::optional<WepSeed> seed; };
+    struct State { Tanks tanks; double raw[Energy],wep,flaps; unsigned begin,end; };
     struct Engine {double readings[MotorCount]; int id;};
     std::vector<Index> events;
     std::vector<Identity> types;
@@ -211,8 +249,8 @@ struct Timeline {
     Ms end=0;
     int bad=0;
     bool truncated=false;
-    void prepare();
-    void read(const fs::path& file);
+    void prepare(const std::atomic_bool* cancel=nullptr);
+    void read(const fs::path& file,const std::atomic_bool* cancel=nullptr);
     void seek(Flight& f,size_t& cursor,Ms time) const;
     void advance(Flight& f,size_t& cursor,Ms time,const std::function<void(const Event&)>& step={}) const;
     void csv(const fs::path& file,Ms start,Ms stop,const Layout& layout) const;

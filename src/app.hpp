@@ -44,7 +44,10 @@ struct App {
     Session session;
     Recorder recorder;
     Timeline tape;
+    // Lives until the loader future has joined.
+    std::atomic_bool closing{false};
     std::future<Timeline> loading;
+    ~App() { closing=true; live.stop(); }
     fs::path opening;
     std::deque<Point> recent;
     size_t cursor=0;
@@ -56,7 +59,12 @@ struct App {
     Ms testStart=0,testDuration=15000;
     std::vector<Ms> requests;
     Layout& layout() {return prefs.get(flight.model);}
-    W model() const {return flight.state==Status::Hangar?L"车库":flight.model.empty()?L"未知机型":wide(flight.model);}
+    W model() const {
+        if(flight.state==Status::Hangar) return L"车库";
+        if(flight.model=="me-262c-2b") return L"Me 262 C-2b";
+        if(flight.model=="me-262c") return L"Me 262 C";
+        return flight.model.empty()?L"未知机型":wide(flight.model);
+    }
     W status() const;
     W modeLabel() const {return mode==Real?L"实时":mode==Demo?L"样例":L"回放";}
     void init(HINSTANCE instance,int show);
